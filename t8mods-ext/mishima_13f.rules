@@ -1,0 +1,64 @@
+; ---------------------------------------------------------------------
+; t8mods-ext (2026-12-02): Kazuya's blue spark on 13f EWGF for the other Mishimas.
+; Needs condition = ewgf_13f (patch_t8mods.py): the dll's own 13f check, the one used for
+; kazuya_open_air_electric (f, n or d, df+2 on three frames in a row). No input data
+; (CPU / dummy side) = spark on every electric, as for Kazuya.
+; Same look as Kazuya: blue spark on the right fist, size 1.5, a spark every 3 frames
+; for 15 frames, 20 max, Play_SE_Just. Only the normal electric, as for Kazuya.
+; Moves found with probe.py (TEKKEN build 26651490): on a 13f input the game goes through
+; a 1-frame move (Reina 1834 / 1841, Heihachi 1771 / 1769, Jin 1931 / 1932), then the electric.
+; Uses [set blue_spark] from T8Mods.rules (ns_ef_cmnSpecialShot22, Kazuya's blue spark).
+; ---------------------------------------------------------------------
+[rule reina_open_air_electric]
+name            = Reina - blue spark on 13f EWGF
+ini_prefix      = reina_ewgf
+character       = BP_Character_ZBR_C
+move            = 1845
+delay           = 1
+effect          = blue_spark
+hand            = right
+sound           = Play_SE_Just,Play_SE_Just
+sound_when      = part2
+condition       = ewgf_13f
+stop            = move_end
+repeat_switch   = yes
+duration_switch = yes
+scale_switch    = yes
+max_switch      = yes
+access          = free
+
+[rule heihachi_open_air_electric]
+name            = Heihachi - blue spark on 13f EWGF
+ini_prefix      = heihachi_ewgf
+character       = BP_Character_BEE_C
+move            = 1776
+delay           = 1
+effect          = blue_spark
+hand            = right
+sound           = Play_SE_Just,Play_SE_Just
+sound_when      = part2
+condition       = ewgf_13f
+stop            = move_end
+repeat_switch   = yes
+duration_switch = yes
+scale_switch    = yes
+max_switch      = yes
+access          = free
+
+[rule jin_open_air_electric]
+name            = Jin - blue spark on 13f EWGF
+ini_prefix      = jin_ewgf
+character       = BP_Character_ANT_C
+move            = 1937
+delay           = 1
+effect          = blue_spark
+hand            = right
+sound           = Play_SE_Just,Play_SE_Just
+sound_when      = part2
+condition       = ewgf_13f
+stop            = move_end
+repeat_switch   = yes
+duration_switch = yes
+scale_switch    = yes
+max_switch      = yes
+access          = free
