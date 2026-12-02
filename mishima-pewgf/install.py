@@ -6,8 +6,9 @@ only this mod. The T8VFX app and its other mods are not needed any more:
   1. patches the T8Mods dll (T8Mods.asi or dsound.dll) to add `condition = ewgf_13f`
      (patch_t8mods.py; the original is kept as <dll>.orig),
   2. writes T8Mods.rules from mod/pewgf.json: one rule per Mishima, nothing else,
-  3. writes T8Mods.ini: this mod's settings (values you changed are kept on a new run) and every
-     mod of T8Mods itself switched off.
+  3. writes T8Mods.ini: this mod's settings (values you changed are kept on a new run) and the
+     mods built into the T8Mods dll switched off (T8VFX's other mods are rules: they go with
+     its T8Mods.rules).
 The T8VFX versions of T8Mods.rules / T8Mods.ini are saved as *.t8vfx first; --uninstall puts
 them and the original dll back. Nothing is written until every check passed.
 
@@ -52,6 +53,8 @@ def load_mod(path=MOD_JSON):
     keys = [f['key'] for f in mod['fighters']]
     if len(set(keys)) != len(keys) or not all(re.fullmatch(r'[a-z0-9_]+', k) for k in keys):
         raise InstallError('%s: fighter keys must be unique, lowercase letters, digits and _' % path, 2)
+    if not all(re.fullmatch(r'[a-z0-9_]+', k) for k in mod['t8mods_own_mods']):
+        raise InstallError('%s: t8mods_own_mods must be ini keys (lowercase letters, digits and _)' % path, 2)
     if len(keys) > MAX_RULES:
         raise InstallError('%s: T8Mods reads %d rules at most' % (path, MAX_RULES), 2)
     for f in mod['fighters']:
@@ -118,18 +121,9 @@ def parse_ini(text):
     return values
 
 
-def own_mods_off(mod, t8vfx_ini):
-    """T8Mods' own mods to switch off: the list of pewgf.json plus every other on/off key of T8VFX's ini."""
-    ours = {prefix(f) for f in mod['fighters']}
-    keys = list(mod['t8mods_own_mods'])
-    for key, value in parse_ini(t8vfx_ini).items():
-        if value in ('0', '1') and key not in keys and key not in ours and not key.startswith(tuple(ours)):
-            keys.append(key)
-    return keys
-
-
-def render_ini(mod, current, off_keys):
-    """The whole T8Mods.ini. current = values already there (kept for this mod's keys)."""
+def render_ini(mod, current):
+    """The whole T8Mods.ini. current = values already there (kept for this mod's keys).
+    mod['t8mods_own_mods'] = the on/off keys of the mods built into the supported T8Mods dlls."""
     lines = ['; =====================================================',
              ';  T8Mods.ini - %s: only %s is on.' % (TAG, mod['name']),
              ';  Change a value -> save (Ctrl+S): applied by itself in game.',
@@ -149,8 +143,9 @@ def render_ini(mod, current, off_keys):
         defaults = dict(mod['settings'], **f.get('settings', {}))
         lines += ['; %s' % f['name'], '%s = %s' % (p, current.get(p, '1'))]
         lines += ['%s_%s = %s' % (p, k, current.get('%s_%s' % (p, k), defaults[k])) for k in SETTING_KEYS]
-    lines += ['', "; ---------------- T8MODS' OWN MODS: OFF (this install only runs %s) ----------------" % mod['name']]
-    lines += ['%s = 0' % k for k in off_keys]
+    lines += ['', '; ---------------- MODS BUILT INTO T8MODS: OFF (this install only runs %s;' % mod['name'],
+              ";                  T8VFX's other mods are rules, not in T8Mods.rules any more) ----------------"]
+    lines += ['%s = 0' % k for k in mod['t8mods_own_mods']]
     return '\n'.join(lines) + '\n'
 
 
@@ -233,11 +228,8 @@ def install(win64, mod):
     # read everything first: nothing is written if a file cannot be read
     rules_now = read_text(rules_path) if os.path.isfile(rules_path) else ('', '\n')
     ini_now = read_text(ini_path) if os.path.isfile(ini_path) else ('', '\r\n')
-    backup_ini = ini_path + BACKUP
-    t8vfx_ini = ini_now[0] if not is_ours(ini_now[0]) else \
-        (read_text(backup_ini)[0] if os.path.isfile(backup_ini) else '')
     rules = render_rules(mod)
-    ini = render_ini(mod, parse_ini(ini_now[0]), own_mods_off(mod, t8vfx_ini))
+    ini = render_ini(mod, parse_ini(ini_now[0]))
 
     for name, path, patch, state in active:
         patch_t8mods.patch_file(path)
@@ -250,7 +242,7 @@ def install(win64, mod):
     write_text(rules_path, rules, '\n')
     write_text(ini_path, ini, '\r\n')
     print('T8Mods.rules: %d rules (%s)' % (len(mod['fighters']), ', '.join(f['name'] for f in mod['fighters'])))
-    print('T8Mods.ini: %s settings, T8Mods\' own mods off' % mod['name'])
+    print('T8Mods.ini: %s settings, T8Mods\' built-in mods off' % mod['name'])
     print('Done. Do not open T8VFX any more: it would put its own files back (then run this again).')
 
 

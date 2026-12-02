@@ -75,6 +75,9 @@ for version in sorted(SRC):
     expect(rc == 0, 'install rc 0', out)
     p = patch_t8mods.load_patches()
     expect(sha(os.path.join(w, 'T8Mods.asi')) == [x for x in p.values() if x.version == version][0].patched_sha256[:12], 'dll patched')
+    mod = install.load_mod()
+    expect(all(b'\0' + k.encode() + b'\0' in before['T8Mods.asi'] for k in mod['t8mods_own_mods']),
+           "every switch of t8mods_own_mods is a key this T8Mods build reads")
     rules = open(os.path.join(w, 'T8Mods.rules'), encoding='utf-8').read()
     expect(rules.count('[rule ') == 5 and 'condition       = ewgf_13f' in rules, '5 rules, ewgf_13f')
     for move in (1801, 1791, 1845, 1776, 1937):
@@ -82,8 +85,10 @@ for version in sorted(SRC):
     ini_raw = open(os.path.join(w, 'T8Mods.ini'), 'rb').read()
     ini = install.parse_ini(ini_raw.decode())
     expect(ini_raw.count(b'\r\n') == ini_raw.count(b'\n'), 'ini written in CRLF')
-    expect(ini.get('kazuya_open_air_electric') == '0' and ini.get('time_stop') == '0' and ini.get('bryan_taunt_ff2', '0') == '0',
-           "T8Mods' own mods off (and the other on/off keys of T8VFX's ini)")
+    others = {k: v for k, v in ini.items()
+              if k != 'unknown_build' and not k.startswith(tuple(install.prefix(f) for f in mod['fighters']))}
+    expect(others == {k: '0' for k in mod['t8mods_own_mods']} and 'kazuya_open_air_electric' in others,
+           "T8Mods' built-in mods off, nothing else of T8VFX's ini (no setting forced to 0)", str(others))
     expect(ini.get('jin_pewgf') == '1' and ini.get('jin_pewgf_scale') == '1.5' and ini.get('devil_jin_pewgf_color') == 'blue',
            'mod settings at their defaults')
     expect(open(os.path.join(w, 'T8Mods.rules.t8vfx'), 'rb').read() == before['T8Mods.rules'], 'T8VFX rules saved byte for byte')

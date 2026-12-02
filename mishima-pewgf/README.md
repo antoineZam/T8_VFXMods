@@ -34,7 +34,9 @@ Found with `probe.py` on TEKKEN 8 build 26651490 (Kazuya's and Devil Jin's match
    - patches the T8Mods dll (`T8Mods.asi` or `dsound.dll`) to add `condition = ewgf_13f`; the original
      is kept as `<dll>.orig`;
    - writes `T8Mods.rules` with the five rules of this mod only;
-   - writes `T8Mods.ini` with this mod's settings and every mod of T8Mods itself switched off;
+   - writes `T8Mods.ini` with this mod's settings and the mods built into the T8Mods dll switched
+     off (`t8mods_own_mods` in `mod/pewgf.json`; T8VFX's other mods are rules, gone with its
+     `T8Mods.rules`);
    - keeps T8VFX's `T8Mods.rules` / `T8Mods.ini` as `*.t8vfx`.
 
    It checks everything before writing anything, and refuses (saying why) when TEKKEN 8 or T8VFX
@@ -108,7 +110,10 @@ python tools/test_install.py <folder of T8VFX's T8Mods files per build>   # inst
 ```
 To support a new T8Mods build: add a spec to `tools/build_patch.py` (find the parser, loader and
 move-start code again from the strings `just_frame_df2`, `condition (none|…`, `RULE_NOT_JUST_FRAME`,
-and the 13f check), run `build_patch.py`, then `verify_patch.py` and `test_install.py`.
+and the 13f check), run `build_patch.py`, then `verify_patch.py` and `test_install.py`. Also check
+that `t8mods_own_mods` in `mod/pewgf.json` still lists the on/off key of every mod built into that
+build (the master switches read by the dll, not their `_gold` / `_scale` / … options):
+`test_install.py` fails if a listed key is gone, not if a new one is missing.
 
 ## Credits
 T8VFX and T8Mods are made by **johvtsu** ([Patreon](https://www.patreon.com/johvtsu)). This folder
