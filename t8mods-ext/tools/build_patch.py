@@ -94,6 +94,67 @@ SPECS = [
                        error_flag=('mem', 'rsp', 0x40)),
         ),
     ),
+    dict(
+        version='2.2.32',
+        sha256='9d813377db4fd8f108512ae82f400ed0403ecee5afe60b83a116b0bbe6263794',
+        symbols=dict(STR_EQ=0x22a2, CHECK_13F=0x76980, COND_ERROR=0x16fdd0),
+        caves=[
+            # parser: value not none / just_frame_df2 / combo_counted (error path at 0x692b9, ok flag = r13b)
+            dict(name='cave_parse', parent=0x67d70, asm=[
+                'lea rdx, [{rip:NAME}]',
+                'mov rcx, r14',                      # the value (std::string)
+                'call {STR_EQ}',
+                'test al, al',
+                'jne 0x68d03',                       # accepted
+                'xor r13b, r13b',                    # original bytes at 0x692b9
+                'lea rdx, [{rip:COND_ERROR}]',       # "condition (none|just_frame_df2|combo_counted)"
+                'jmp 0x692c3',
+            ]),
+            # loader: condition string (r9 = data, rcx = length); 0x8ff6b stores al in [rbp+0x209]
+            dict(name='cave_load', parent=0x8e900, asm=[
+                'cmp rcx, 8',
+                'jne orig',
+                'movabs rax, 0x6633315f66677765',    # "ewgf_13f"
+                'cmp qword ptr [r9], rax',
+                'jne 0x8ff69',                       # unknown -> 0
+                'mov al, 2',                         # 2 = ewgf_13f
+                'jmp 0x8ff6b',
+                'orig:',
+                'cmp rcx, 0xe',                      # original bytes at 0x8ff49
+                'jne 0x8ff69',
+                'jmp 0x8ff4f',                       # memcmp "just_frame_df2"
+            ]),
+            # rule move start (rsi = rule, [rbp+0x38] = input history, [rbp-0x10] = history + 4)
+            dict(name='cave_check', parent=0x5c91d, asm=[
+                'cmp byte ptr [rsi + 0xd9], 2',
+                'je ewgf',
+                'mov ecx, r15d',                     # original bytes at 0x5d902
+                'mov rdx, qword ptr [rbp - 0x10]',
+                'jmp 0x5d910',                       # just-frame loop
+                'ewgf:',
+                'mov rcx, qword ptr [rbp + 0x38]',
+                'call {CHECK_13F}',
+                'test al, al',
+                'jne 0x5d834',                       # 13f -> effect
+                'jmp 0x5d95c',                       # not 13f -> RULE_NOT_JUST_FRAME, no effect
+            ]),
+        ],
+        hooks=[
+            dict(site=0x692b9, size=10, asm='jmp {cave_parse}', what='parser: unknown condition value'),
+            dict(site=0x8ff49, size=6, asm='jmp {cave_load}', what='loader: cmp rcx, 14 (len "just_frame_df2")'),
+            dict(site=0x5d769, size=5, asm='jmp 0x5d902', what='move start, < 16 frames: enter at 0x5d902 (was 0x5d905, same ecx = 0)'),
+            dict(site=0x5d902, size=7, asm='jmp {cave_check}', what='move start: just-frame check entry'),
+        ],
+        tests=dict(
+            check_fn=0x76980,
+            check=dict(entry=0x5d902, rule='rsi', flag=0xd9, hist=('rbp', 0x38), loop_rdx=('rbp', -0x10),
+                       loop=0x5d910, spawn=0x5d834, fail=0x5d95c, short_jmp=(0x5d769, 0x5d902)),
+            load=dict(entry=0x8ff49, ptr='r9', length='rcx', ewgf_stop=0x8ff6b, flag=('reg', 'al'),
+                      none_stop=0x8ff69, jf_stop=0x8ff4f),
+            parse=dict(entry=0x692b9, value=('r14', 0), ok=0x68d03, error=0x692c3,
+                       error_flag=('reg', 'r13b')),
+        ),
+    ),
 ]
 
 ks = keystone.Ks(keystone.KS_ARCH_X86, keystone.KS_MODE_64)

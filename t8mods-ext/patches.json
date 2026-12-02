@@ -127,5 +127,134 @@
    ]
   ],
   "patched_sha256": "2dafc6d5320dda3eccff4123ff98d598c71d4332a6bc4ebd116e7231760ffae5"
+ },
+ "9d813377db4fd8f108512ae82f400ed0403ecee5afe60b83a116b0bbe6263794": {
+  "version": "2.2.32",
+  "writes": [
+   {
+    "rva": 430777,
+    "old": "4532ed488d150d6b1000",
+    "new": "e9a2e10f009090909090",
+    "what": "parser: unknown condition value",
+    "asm": [
+     "jmp 0x167460"
+    ]
+   },
+   {
+    "rva": 589641,
+    "old": "4883f90e751a",
+    "new": "e942750d0090",
+    "what": "loader: cmp rcx, 14 (len \"just_frame_df2\")",
+    "asm": [
+     "jmp 0x167490"
+    ]
+   },
+   {
+    "rva": 382825,
+    "old": "e997010000",
+    "new": "e994010000",
+    "what": "move start, < 16 frames: enter at 0x5d902 (was 0x5d905, same ecx = 0)",
+    "asm": [
+     "jmp 0x5d902"
+    ]
+   },
+   {
+    "rva": 383234,
+    "old": "418bcf488b55f0",
+    "new": "e9b99b10009090",
+    "what": "move start: just-frame check entry",
+    "asm": [
+     "jmp 0x1674c0"
+    ]
+   },
+   {
+    "rva": 1471584,
+    "old": "0000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "new": "488d15c9f00a004c89f1e833aee9ff84c00f858c18f0ff4530ed488d154f890000e93d1ef0ff",
+    "what": "cave_parse",
+    "asm": [
+     "167460  lea rdx, [rip + 0xaf0c9]",
+     "167467  mov rcx, r14",
+     "16746a  call 0x22a2",
+     "16746f  test al, al",
+     "167471  jne 0x68d03",
+     "167477  xor r13b, r13b",
+     "16747a  lea rdx, [rip + 0x894f]",
+     "167481  jmp 0x692c3"
+    ]
+   },
+   {
+    "rva": 1471632,
+    "old": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "new": "4883f908751a48b8657767665f3133664939010f85c08af2ffb002e9bb8af2ff4883f90e0f85af8af2ffe9908af2ff",
+    "what": "cave_load",
+    "asm": [
+     "167490  cmp rcx, 8",
+     "167494  jne 0x1674b0",
+     "167496  movabs rax, 0x6633315f66677765",
+     "1674a0  cmp qword ptr [r9], rax",
+     "1674a3  jne 0x8ff69",
+     "1674a9  mov al, 2",
+     "1674ab  jmp 0x8ff6b",
+     "1674b0  cmp rcx, 0xe",
+     "1674b4  jne 0x8ff69",
+     "1674ba  jmp 0x8ff4f"
+    ]
+   },
+   {
+    "rva": 1471680,
+    "old": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "new": "80bed900000002740c4489f9488b55f0e93b64efff488b4d38e8a2f4f0ff84c00f854e63efffe97164efff",
+    "what": "cave_check",
+    "asm": [
+     "1674c0  cmp byte ptr [rsi + 0xd9], 2",
+     "1674c7  je 0x1674d5",
+     "1674c9  mov ecx, r15d",
+     "1674cc  mov rdx, qword ptr [rbp - 0x10]",
+     "1674d0  jmp 0x5d910",
+     "1674d5  mov rcx, qword ptr [rbp + 0x38]",
+     "1674d9  call 0x76980",
+     "1674de  test al, al",
+     "1674e0  jne 0x5d834",
+     "1674e6  jmp 0x5d95c"
+    ]
+   },
+   {
+    "rva": 2188592,
+    "old": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "new": "657767665f313366000000000000000021000000707d06001ca80600005621002100000000e90800fa0e09001c832000210000001dc905009ddb0500c48e2000",
+    "what": "condition name + unwind info chained to 0x67d70, 0x8e900, 0x5c91d",
+    "asm": []
+   },
+   {
+    "rva": 2484036,
+    "old": "586316005e631600780b210094631600ef6316004c472100000000000000000000000000",
+    "new": "60741600867416004065210090741600bf74160050652100c0741600eb74160060652100",
+    "what": "exception directory: entries of the 3 caves",
+    "asm": []
+   }
+  ],
+  "grow": {
+   ".text": 1467627,
+   ".rdata": 714096
+  },
+  "pdata": [
+   [
+    1471584,
+    1471622,
+    2188608
+   ],
+   [
+    1471632,
+    1471679,
+    2188624
+   ],
+   [
+    1471680,
+    1471723,
+    2188640
+   ]
+  ],
+  "patched_sha256": "e0b8558cb76b9de43a30d05f04abaa4a666376159ba581f0e5696a735082cdcd"
  }
 }
