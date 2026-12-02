@@ -1,8 +1,8 @@
 # Mishima PEWGF spark
 
-Kazuya's **blue spark on a perfect (13f) EWGF** for every Mishima: **Kazuya, Devil Jin, Reina,
-Heihachi and Jin**. A 13f EWGF is f, n (or d), df+2 on three frames in a row; a slower EWGF
-gets no spark.
+Kazuya's **spark on a perfect (13f) EWGF** for every Mishima: **Kazuya, Devil Jin, Reina,
+Heihachi and Jin**, blue (red for Devil Jin, like his own). A 13f EWGF is f, n (or d), df+2 on
+three frames in a row; a slower EWGF gets no spark.
 
 It runs on **T8Mods**, the TEKKEN 8 mod engine that [T8VFX](https://github.com/johvtsu/T8VFX)
 installs, but on its own: once installed, the T8VFX app and its other mods are not needed.
@@ -59,14 +59,14 @@ original dll and T8VFX's files: open T8VFX to use its mods again.
 | Key | Default | |
 |---|---|---|
 | `<fighter>_pewgf` | `1` | on / off |
-| `<fighter>_pewgf_color` | `blue` | `blue`, `red` (Devil Jin's) or `gold` |
+| `<fighter>_pewgf_color` | `blue` (Devil Jin: `red`) | `blue`, `red` or `gold` |
 | `<fighter>_pewgf_scale` | `1.5` | spark size, 0.5 to 3 |
 | `<fighter>_pewgf_every` | `3` | frames between two sparks (0 = once, 2 to 10) |
 | `<fighter>_pewgf_max` | `20` | sparks per move, 1 to 50 |
 | `<fighter>_pewgf_until_end` / `_duration` | `0` / `15` | until the move ends, or for N frames (1 to 120) |
 | `<fighter>_pewgf_delay` | `1` | frames after the electric starts |
 
-Same look as Kazuya's 13f EWGF spark in T8VFX (right fist, sound `Play_SE_Just`). On the CPU /
+Same look as Kazuya's / Devil Jin's 13f EWGF spark in T8VFX (right fist, sound `Play_SE_Just`). On the CPU /
 dummy side (no input data) every electric gets the spark, as in T8Mods.
 
 ## Add a fighter
@@ -74,7 +74,8 @@ dummy side (no input data) every electric gets the spark, as in T8Mods.
    few 13f EWGFs, Ctrl+C. The summary lists the moves that started on a 13f input: the electric is
    the one the game lands on after a 1-frame move.
 2. Add a line to `fighters` in `mod/pewgf.json` (key, name, game class `BP_Character_XXX_C`,
-   electric move), then run `install.py`. T8Mods reads 32 rules at most.
+   electric move, and optionally `settings` to change a default for that fighter, as Devil Jin's
+   `"color": "red"`), then run `install.py`. T8Mods reads 32 rules at most.
 
 ## Files
 | File | What it is |

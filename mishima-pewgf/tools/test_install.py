@@ -89,8 +89,11 @@ for version in sorted(SRC):
               if k != 'unknown_build' and not k.startswith(tuple(install.prefix(f) for f in mod['fighters']))}
     expect(others == {k: '0' for k in mod['t8mods_own_mods']} and 'kazuya_open_air_electric' in others,
            "T8Mods' built-in mods off, nothing else of T8VFX's ini (no setting forced to 0)", str(others))
-    expect(ini.get('jin_pewgf') == '1' and ini.get('jin_pewgf_scale') == '1.5' and ini.get('devil_jin_pewgf_color') == 'blue',
-           'mod settings at their defaults')
+    expect(ini.get('jin_pewgf') == '1' and ini.get('jin_pewgf_scale') == '1.5' and ini.get('devil_jin_pewgf_color') == 'red'
+           and ini.get('kazuya_pewgf_color') == 'blue', 'mod settings at their defaults (Devil Jin red)')
+    dj_rule = rules.split('[rule devil_jin_pewgf]')[1].split('[rule ')[0]
+    expect('effect          = pewgf_red' in dj_rule and rules.count('effect          = pewgf_blue') == 4,
+           'Devil Jin rule red, the 4 others blue')
     expect(open(os.path.join(w, 'T8Mods.rules.t8vfx'), 'rb').read() == before['T8Mods.rules'], 'T8VFX rules saved byte for byte')
     expect(open(os.path.join(w, 'T8Mods.ini.t8vfx'), 'rb').read() == before['T8Mods.ini'], 'T8VFX ini saved byte for byte')
 
