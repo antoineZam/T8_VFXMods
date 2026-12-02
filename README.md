@@ -8,6 +8,6 @@ Desktop app to install, configure and auto-update T8Mods, free in-game visual ef
 
 The app and the mods update themselves at launch, no need to download anything again.
 
-34 mods on 13 fighters: Kazuya, Devil Jin, Bryan, Armor King, Jin, Heihachi, Reina, King, Hwoarang, Roger Jr., Bob, Steve, Dragunov.
+37 mods on 13 fighters: Kazuya, Devil Jin, Bryan, Armor King, Jin, Heihachi, Reina, King, Hwoarang, Roger Jr., Bob, Steve, Dragunov.
 
 Support and mod requests: [Patreon](https://www.patreon.com/johvtsu)
