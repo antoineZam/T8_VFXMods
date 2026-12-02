@@ -31,16 +31,16 @@ The bytes come from patches.json, written by tools/build_patch.py from readable
 assembly (see that file); tools/verify_patch.py checks them in an emulator.
 
 Usage:
-    python patch_t8mods.py <T8Mods.asi|dsound.dll>            patch in place (backup kept)
+    python patch_t8mods.py <T8Mods.asi|dsound.dll>            patch in place (original kept as .orig)
     python patch_t8mods.py <file> -o <out>                    write the patched copy elsewhere
     python patch_t8mods.py <file> --check                     only say what the file is
-Exit code: 0 patched / already patched, 1 unknown T8Mods build, 2 error.
+    python patch_t8mods.py <file> --restore                   put the original back from .orig
+Exit code: 0 done / nothing to do, 1 T8Mods build not supported, 2 error.
 """
 import argparse
 import hashlib
 import json
 import os
-import shutil
 import struct
 import sys
 
@@ -169,49 +169,119 @@ def apply(data, patch):
     return bytes(pe.data)
 
 
+class PatchError(Exception):
+    """A dll that cannot be patched or restored, with the reason."""
+
+
+def atomic_write(path, data):
+    """Write the file through a temporary file, so it is never left half written."""
+    tmp = path + '.t8mods-ext.tmp'
+    try:
+        with open(tmp, 'wb') as f:
+            f.write(data)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def supported_versions():
+    return ', '.join('v' + p.version for p in PATCHES.values()) or 'none (patches.json is missing)'
+
+
+def backup_path(dll):
+    return dll + '.orig'
+
+
+def same_file(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def read_dll(path):
+    """(data, patch, state) with state 'original', 'patched' or 'unknown'."""
+    data = open(path, 'rb').read()
+    patch, state = find_patch(data)
+    return data, patch, state or 'unknown'
+
+
+def patch_file(dll, out=None):
+    """Patch dll (in place, or into out). Returns (patch, state before). Raises PatchError.
+
+    In place, the original is first saved to <dll>.orig, unless that file already holds
+    exactly this original (a stale or foreign .orig is replaced).
+    """
+    data, patch, state = read_dll(dll)
+    if state == 'unknown':
+        raise PatchError('%s: T8Mods build not supported (sha256 %s); supported: %s'
+                         % (dll, sha256(data), supported_versions()))
+    in_place = out is None or same_file(out, dll)
+    if state == 'patched':
+        if not in_place:
+            atomic_write(out, data)
+        return patch, state
+    patched = apply(data, patch)
+    if sha256(patched) != patch.patched_sha256:
+        raise PatchError('%s: the patched file is not the expected one (sha256 %s)' % (dll, sha256(patched)))
+    if in_place:
+        backup = backup_path(dll)
+        if not os.path.isfile(backup) or sha256(open(backup, 'rb').read()) != patch.original_sha256:
+            atomic_write(backup, data)
+    atomic_write(dll if in_place else out, patched)
+    return patch, state
+
+
+def restore_file(dll):
+    """Put the original back from <dll>.orig if dll is a patched build. Returns the patch or None.
+
+    The backup is used only if it is exactly the original of that patch.
+    """
+    data, patch, state = read_dll(dll)
+    if state != 'patched':
+        return None
+    backup = backup_path(dll)
+    try:
+        original = open(backup, 'rb').read()
+    except OSError:
+        raise PatchError('%s: no %s to restore the original T8Mods v%s from (reinstall T8Mods with T8VFX)'
+                         % (dll, os.path.basename(backup), patch.version))
+    if sha256(original) != patch.original_sha256:
+        raise PatchError('%s: %s is not the original T8Mods v%s (sha256 %s): not restored'
+                         % (dll, os.path.basename(backup), patch.version, sha256(original)))
+    atomic_write(dll, original)
+    return patch
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Add condition = ewgf_13f to T8Mods.')
     ap.add_argument('dll', help='T8Mods.asi or dsound.dll')
     ap.add_argument('-o', '--out', help='write the patched dll here (default: in place, with a backup)')
     ap.add_argument('--check', action='store_true', help='only report the state of the file')
+    ap.add_argument('--restore', action='store_true', help='put the original back from the .orig backup')
     args = ap.parse_args(argv)
 
     try:
-        data = open(args.dll, 'rb').read()
-    except OSError as e:
+        data, patch, state = read_dll(args.dll)
+        if state == 'unknown':
+            print('%s: T8Mods build not supported (sha256 %s); supported: %s'
+                  % (args.dll, sha256(data), supported_versions()))
+            return 1
+        if args.check:
+            print('%s: T8Mods v%s, %s' % (args.dll, patch.version,
+                                          'ewgf_13f already added' if state == 'patched' else 'not patched yet'))
+            return 0
+        if args.restore:
+            restored = restore_file(args.dll)
+            print('%s: %s' % (args.dll, 'original T8Mods v%s back' % restored.version if restored else 'not patched'))
+            return 0
+        patch, state = patch_file(args.dll, args.out)
+    except (OSError, ValueError, PatchError) as e:
         print('error: %s' % e)
         return 2
-    patch, state = find_patch(data)
-    if patch is None:
-        print('%s: unknown T8Mods build (sha256 %s): this patch is made for %s'
-              % (args.dll, sha256(data), ', '.join('v' + p.version for p in PATCHES.values())))
-        return 1
-    if state == 'patched':
-        print('%s: T8Mods v%s, ewgf_13f already added' % (args.dll, patch.version))
-        if args.out and not args.check:
-            shutil.copyfile(args.dll, args.out)
-        return 0
-    if args.check:
-        print('%s: T8Mods v%s, not patched yet' % (args.dll, patch.version))
-        return 0
-
-    try:
-        patched = apply(data, patch)
-    except ValueError as e:
-        print('error: %s' % e)
-        return 2
-    if sha256(patched) != patch.patched_sha256:
-        print('error: the patched file is not the expected one (sha256 %s)' % sha256(patched))
-        return 2
-    out = args.out or args.dll
-    if out == args.dll:
-        backup = args.dll + '.orig'
-        if not os.path.exists(backup):
-            shutil.copyfile(args.dll, backup)
-    with open(out + '.tmp', 'wb') as f:
-        f.write(patched)
-    os.replace(out + '.tmp', out)
-    print('%s: T8Mods v%s, ewgf_13f added' % (out, patch.version))
+    print('%s: T8Mods v%s, %s' % (args.out or args.dll, patch.version,
+                                  'ewgf_13f already added' if state == 'patched' else 'ewgf_13f added'))
     return 0
 
 
