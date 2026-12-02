@@ -1,86 +1,116 @@
-# t8mods-ext
+# Mishima PEWGF spark
 
-Kazuya's **blue spark on 13f EWGF** for **Reina, Heihachi and Jin**, done the way T8Mods does it
-for Kazuya and Devil Jin.
+Kazuya's **blue spark on a perfect (13f) EWGF** for every Mishima: **Kazuya, Devil Jin, Reina,
+Heihachi and Jin**. A 13f EWGF is f, n (or d), df+2 on three frames in a row; a slower EWGF
+gets no spark.
 
-[T8VFX](https://github.com/johvtsu/T8VFX) installs **T8Mods**, a native TEKKEN 8 mod. T8Mods reads
-"effect on a move" recipes from `T8Mods.rules`, but a rule could only check `condition = none` or
-`just_frame_df2`; the 13f EWGF check (f, n or d, df+2 on three frames in a row) only existed in the
-dll's code for Kazuya and Devil Jin. This folder:
+It runs on **T8Mods**, the TEKKEN 8 mod engine that [T8VFX](https://github.com/johvtsu/T8VFX)
+installs, but on its own: once installed, the T8VFX app and its other mods are not needed.
 
-- **adds `condition = ewgf_13f`** to T8Mods: a rule with it runs the dll's own 13f check, the one
-  behind Kazuya's and Devil Jin's 13f EWGF spark, so any fighter / move can use it;
-- **adds three rules** using it: Reina, Heihachi and Jin get Kazuya's blue spark on their 13f EWGF
-  (same effect, hand, sound, size, density, max sparks and duration as Kazuya).
+| Fighter | Electric move | Moves on the way (1 frame) |
+|---|---|---|
+| Kazuya | 1801 | 1788, 1786 |
+| Devil Jin | 1791 | 1783, 1780 |
+| Reina | 1845 | 1834, 1841 |
+| Heihachi | 1776 | 1771, 1769 |
+| Jin | 1937 | 1931, 1932 |
 
-| File | What it is |
-|---|---|
-| `patch_t8mods.py` | Patches the T8Mods dll to add `condition = ewgf_13f` (T8Mods v2.2.31) |
-| `mishima_13f.rules` | The Reina / Heihachi / Jin rules, added to `T8Mods.rules` |
-| `mishima_13f.ini` | Their settings, added to `T8Mods.ini` |
-| `install.py` | Puts all of the above into your TEKKEN 8 install (and removes it) |
-| `probe.py` | Shows a fighter's move numbers live, to write new rules |
+Found with `probe.py` on TEKKEN 8 build 26651490 (Kazuya's and Devil Jin's match T8Mods' own numbers).
 
-Python 3 is enough: no package to install.
+## Requirements
+- Windows, TEKKEN 8 on Steam, Python 3 (nothing else to install).
+- T8Mods in the game folder, installed **once** by T8VFX. Supported T8Mods builds: **2.2.31, 2.2.32**.
 
 ## Install
-1. Install T8Mods with T8VFX (red **Install** button) and close TEKKEN 8.
+1. Install T8Mods once with T8VFX (red **Install** button).
 2. In T8VFX, Settings → Updates: turn off **Check for updates when Windows starts** and
-   **Keep T8VFX near the clock**, then quit T8VFX. An update of T8Mods would replace the patched dll.
-3. Run:
+   **Keep T8VFX near the clock**, then quit T8VFX (right-click its icon near the clock → Quit).
+   While T8VFX runs, it puts its own T8Mods files back.
+3. Close TEKKEN 8 and run:
    ```
    python install.py
    ```
-   It finds TEKKEN 8 through Steam (or `--game "<TEKKEN 8 folder>"`), patches `T8Mods.asi` /
-   `dsound.dll` (the original is kept as `.orig`), adds the rules at the end of `T8Mods.rules` and the
-   missing settings to `T8Mods.ini`. Running it again is safe: the rules block is replaced, settings
-   you changed are kept.
+   It finds TEKKEN 8 through Steam (or `--game "<TEKKEN 8 folder>"`), then:
+   - patches the T8Mods dll (`T8Mods.asi` or `dsound.dll`) to add `condition = ewgf_13f`; the original
+     is kept as `<dll>.orig`;
+   - writes `T8Mods.rules` with the five rules of this mod only;
+   - writes `T8Mods.ini` with this mod's settings and every mod of T8Mods itself switched off;
+   - keeps T8VFX's `T8Mods.rules` / `T8Mods.ini` as `*.t8vfx`.
 
-**After opening T8VFX again, run `python install.py` again.** If T8VFX brought a new T8Mods version,
-the patch refuses it (`unknown T8Mods build`) until it is ported to that version.
+   It checks everything before writing anything, and refuses (saying why) when TEKKEN 8 or T8VFX
+   is running, T8Mods is missing or paused, or the T8Mods build is not supported.
 
-Uninstall: `python install.py --uninstall` (original dll back, rules and settings blocks removed).
+Running it again is safe: the values you changed in `T8Mods.ini` are kept.
 
-## Settings (`T8Mods.ini`, applied when the file is saved)
+**Do not open T8VFX afterwards**: it would put its own files back (if you do, run `install.py` again).
+
+**After a TEKKEN 8 update**, T8Mods pauses itself until it knows the new game version. Open T8VFX
+once so it updates T8Mods, quit it, and run `install.py` again. If that update brought a new T8Mods
+build, the patch has to be ported to it first (see [For developers](#for-developers)).
+
+`python install.py --status` says what is installed. `python install.py --uninstall` puts back the
+original dll and T8VFX's files: open T8VFX to use its mods again.
+
+## Settings (`T8Mods.ini`, applied in game when the file is saved)
+`<fighter>` is `kazuya`, `devil_jin`, `reina`, `heihachi` or `jin`.
+
 | Key | Default | |
 |---|---|---|
-| `reina_open_air_electric` / `heihachi_open_air_electric` / `jin_open_air_electric` | `1` | on / off |
-| `<fighter>_ewgf_scale` | `1.5` | spark size, 0.5 to 3 |
-| `<fighter>_ewgf_every` | `3` | frames between two sparks (0 = once, 2 to 10) |
-| `<fighter>_ewgf_max` | `20` | sparks per move, 1 to 50 |
-| `<fighter>_ewgf_until_end` / `_duration` | `0` / `15` | until the move ends, or for N frames (1 to 120) |
-| `<fighter>_ewgf_delay` | `1` | frames after the electric starts |
+| `<fighter>_pewgf` | `1` | on / off |
+| `<fighter>_pewgf_color` | `blue` | `blue`, `red` (Devil Jin's) or `gold` |
+| `<fighter>_pewgf_scale` | `1.5` | spark size, 0.5 to 3 |
+| `<fighter>_pewgf_every` | `3` | frames between two sparks (0 = once, 2 to 10) |
+| `<fighter>_pewgf_max` | `20` | sparks per move, 1 to 50 |
+| `<fighter>_pewgf_until_end` / `_duration` | `0` / `15` | until the move ends, or for N frames (1 to 120) |
+| `<fighter>_pewgf_delay` | `1` | frames after the electric starts |
 
-`<fighter>` is `reina`, `heihachi` or `jin`. On the CPU / dummy side (no input data) every electric
-gets the spark, as for Kazuya.
+Same look as Kazuya's 13f EWGF spark in T8VFX (right fist, sound `Play_SE_Just`). On the CPU /
+dummy side (no input data) every electric gets the spark, as in T8Mods.
 
-## A 13f effect on another move
-Any rule can use the condition. Find the move number with the probe (TEKKEN 8 running, practice mode):
-```
-python probe.py --side 1 --only-13f
-```
-Do a few 13f inputs, then Ctrl+C: the summary lists the moves that started on a 13f input. On a 13f
-EWGF the game goes through a 1-frame move first; use the move it lands on (the most frequent one).
-Then add a rule in a new `*.rules` file of this folder (and its settings in a `*.ini` file) and run
-`install.py`:
-```ini
-[rule my_fighter_13f_spark]
-character = BP_Character_XXX_C
-move      = 1234
-effect    = blue_spark
-hand      = right
-condition = ewgf_13f
-stop      = move_end
-```
-T8Mods reads 32 rules at most.
+## Add a fighter
+1. Start TEKKEN 8, then `python probe.py --side 1 --only-13f`, pick the fighter as player 1, do a
+   few 13f EWGFs, Ctrl+C. The summary lists the moves that started on a 13f input: the electric is
+   the one the game lands on after a 1-frame move.
+2. Add a line to `fighters` in `mod/pewgf.json` (key, name, game class `BP_Character_XXX_C`,
+   electric move), then run `install.py`. T8Mods reads 32 rules at most.
+
+## Files
+| File | What it is |
+|---|---|
+| `install.py` | Installs / uninstalls the mod, writes `T8Mods.rules` and `T8Mods.ini` |
+| `mod/pewgf.json` | The mod: fighters and their moves, effects, sound, default settings |
+| `patch_t8mods.py` | Adds `condition = ewgf_13f` to a T8Mods dll (also usable alone, see `--help`) |
+| `patches.json` | The patch of each supported T8Mods build (generated by `tools/build_patch.py`) |
+| `probe.py` | Shows the move numbers of a running game (read only) |
+| `t8env.py` | Finds the game folder, running programs and `T8Mods.game`'s memory offsets |
+| `tools/` | For developers (below) |
 
 ## How the patch works
-The dll keeps a 16-frame input history per fighter for its rules, in the same layout as the one its
-Kazuya code checks. The patch (three short code blocks in unused bytes of the dll, with their unwind
-info) makes the rules parser accept `ewgf_13f`, stores it as a second value of the rule's just-frame
-flag, and when the rule's move starts, calls the dll's 13f check on that history instead of the
-just-frame check. A non-13f EWGF is logged as `RULE_NOT_JUST_FRAME` in `T8Mods.log`.
-The patch only applies to the T8Mods build it was made for (checked by sha256) and checks every byte
-it replaces.
+T8Mods' rules can only check `condition = none` (and `just_frame_df2`, `combo_counted`). Kazuya's
+and Devil Jin's 13f spark is a check compiled in the dll that reads the fighter's last 16 frames
+of input. The rules engine keeps the same 16-frame history for every fighter, so the patch lets a
+rule call that same check: the parser accepts `ewgf_13f`, the loader stores it as a second value of
+the rule's just-frame flag, and when the rule's move starts the dll runs Kazuya's 13f check on that
+history. The code is three short blocks in unused bytes of the dll, with unwind info chained to the
+functions they run in. The patch only applies to the exact builds it was made for (sha256), checks
+every byte it replaces and the result's hash.
 
-T8VFX and T8Mods are made by [johvtsu](https://www.patreon.com/johvtsu); this folder only adds to them.
+In `T8Mods.log`, an EWGF that is not 13f shows as `RULE_NOT_JUST_FRAME … (2 not pressed on the
+same frame as down-forward)`, and the rules as `just frame df+2 only`: those texts belong to the
+just-frame check the patch reuses.
+
+## For developers
+```
+pip install -r tools/requirements.txt
+python tools/build_patch.py <T8Mods.asi of each build>     # writes patches.json
+python tools/verify_patch.py <T8Mods.asi of each build>    # runs the patched code in an emulator
+python tools/test_install.py <folder of T8VFX's T8Mods files per build>   # installer scenarios
+```
+To support a new T8Mods build: add a spec to `tools/build_patch.py` (find the parser, loader and
+move-start code again from the strings `just_frame_df2`, `condition (none|…`, `RULE_NOT_JUST_FRAME`,
+and the 13f check), run `build_patch.py`, then `verify_patch.py` and `test_install.py`.
+
+## Credits
+T8VFX and T8Mods are made by **johvtsu** ([Patreon](https://www.patreon.com/johvtsu)). This folder
+contains none of their files: only a patch script, a rule recipe, settings and tools that work on
+top of an existing install.

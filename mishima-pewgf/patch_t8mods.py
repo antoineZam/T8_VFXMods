@@ -175,7 +175,7 @@ class PatchError(Exception):
 
 def atomic_write(path, data):
     """Write the file through a temporary file, so it is never left half written."""
-    tmp = path + '.t8mods-ext.tmp'
+    tmp = path + '.mishima-pewgf.tmp'
     try:
         with open(tmp, 'wb') as f:
             f.write(data)
