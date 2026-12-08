@@ -3,18 +3,28 @@
 
 T8Mods rules need the game's move number of a move (`move = 1801`). This probe reads them
 live from a running TEKKEN 8 (practice mode is easiest): every time a fighter starts a new
-move it prints the move number, and flags the moves that started on a 13f EWGF input (the
-same check T8Mods uses for Kazuya / Devil Jin and for `condition = ewgf_13f`, see ewgf_13f()).
+move it prints the move number, and flags the moves that started on a perfect electric input
+made with the button you test: f, n (or d), df+<button> on three frames in a row. With
+button 2 (the default) that is the 13f EWGF, the same check T8Mods uses for Kazuya /
+Devil Jin and for `condition = ewgf_13f` (see ewgf_13f()).
 
 To find a fighter's EWGF: start TEKKEN 8, then the probe, pick the fighter as player 1, do a few
-13f EWGFs, then Ctrl+C. The summary lists the moves that started on a 13f input, most frequent
-first. The game goes through a 1-frame move before the electric: the electric is the move it
-lands on (Kazuya 1788 -> 1801).
+13f EWGFs, then Ctrl+C. The summary lists the moves that started on a perfect input, most
+frequent first. The game goes through a 1-frame move before the electric: the electric is the
+move it lands on (Kazuya 1788 -> 1801).
+
+Another button (Reina's f,n,d,df:3, a cd1 or cd4): only button 2's bit in the input word is
+known (BUTTON_BITS). Run with --button any and do a few perfect inputs with that button: the
+summary gives, for each move, the bit of the button that made it. Then test it with
+--button 0x<bit>, or write it in BUTTON_BITS to use --button <number>.
 
 Usage:
-    python probe.py                 both sides, every move
-    python probe.py --side 1        only player 1
-    python probe.py --only-13f      only moves that started on a 13f input
+    python probe.py                       both sides, every move, perfect inputs on button 2 flagged
+    python probe.py --side 1              only player 1
+    python probe.py --only-perfect        only moves that started on a perfect input (or --only-13f)
+    python probe.py --button 1|2|3|4      the button the perfect input is made with (default 2)
+    python probe.py --button any          any button: the summary says which bit it was
+    python probe.py --button 0x8000       a button given by its bit in the input word
 Memory layout: [offsets] of the installed T8Mods.game when found, else the 2026-11 values.
 """
 import argparse
@@ -35,8 +45,14 @@ BUILDS = {
     (0x6adb1ad5, 0xa79b000): ('20261111', 0x9be1ba8),   # patch of 2026-11-11
 }
 
-# input word: low nibble = directions relative to the side the fighter faces, 0x8000 = button 2
-UP, DOWN, BACK, FORWARD, BUTTON_2 = 0x1, 0x2, 0x4, 0x8, 0x8000
+# input word: low nibble = directions relative to the side the fighter faces, buttons above it
+UP, DOWN, BACK, FORWARD = 0x1, 0x2, 0x4, 0x8
+DIRECTIONS = 0xf
+# bit of each button in the input word. None = not measured yet: find it with --button any,
+# then write it here so that --button <number> works.
+BUTTON_BITS = {'1': None, '2': 0x8000, '3': None, '4': None}
+BUTTON_2 = BUTTON_BITS['2']
+ANY_BUTTON = 0xffffffff & ~DIRECTIONS          # every bit of the word but the directions
 
 PROCESS_QUERY_INFORMATION, PROCESS_VM_READ = 0x400, 0x10
 
@@ -98,37 +114,76 @@ class Game:
         return None
 
 
-def ewgf_13f(history):
-    """T8Mods' 13f EWGF check (the dll's own function, see tools/verify_patch.py) on a
-    newest-first input history (-1 = no data).
+def perfect_input(history, button):
+    """The bit(s) of button newly pressed on a perfect electric input, else 0.
 
-    The 2 is pressed on frame N with down-forward, frame N-1 is neutral or down, frame N-2 is
-    forward alone: f, n (or d), df+2 on three frames in a row, the press within the last 6 frames.
-    (The dll also accepts the mirrored b, n, db+2; the game does not make an electric from it.)
+    history: input words, newest first (-1 = no data). button: the bit(s) to test, one button
+    or several (ANY_BUTTON). T8Mods' 13f check (the dll's own function, see tools/verify_patch.py)
+    with the button as a parameter: within the last 6 frames, the frame N where button is pressed
+    (held on N, not on N-1) is down-forward, N-1 is neutral or down, N-2 is forward alone:
+    f, n (or d), df+button on three frames in a row. Missing data on N-1 or N-2 = no.
+    (The check also accepts the mirrored b, n, db+button; the game makes no electric from it.)
     """
     n = len(history)
     i = 0
     while i < 6 and i + 2 < n:
         cur = history[i]
-        if cur != -1 and cur & BUTTON_2:
+        if cur != -1 and cur & button:
             prev = history[i + 1]
             if prev == -1:
-                return False
-            if not prev & BUTTON_2:
+                return 0
+            pressed = cur & ~prev & button
+            if pressed:
                 prev2 = history[i + 2]
                 if prev2 == -1:
-                    return False
-                d0, d1, d2 = cur & 0xf, prev & 0xf, prev2 & 0xf
+                    return 0
+                d0, d1, d2 = cur & DIRECTIONS, prev & DIRECTIONS, prev2 & DIRECTIONS
                 first = {DOWN | FORWARD: FORWARD, DOWN | BACK: BACK}.get(d0)
-                return first is not None and not d1 & ~DOWN and d2 == first
+                return pressed if first is not None and not d1 & ~DOWN and d2 == first else 0
         i += 1
-    return False
+    return 0
+
+
+def ewgf_13f(history):
+    """T8Mods' 13f EWGF check: a perfect input on button 2 (f, n or d, df+2 on three frames in a row).
+    tools/verify_patch.py checks the dll's own function against this one."""
+    return bool(perfect_input(history, BUTTON_2))
+
+
+def button_name(bits):
+    """'2' for a known button bit, else the bits in hex."""
+    for name, bit in BUTTON_BITS.items():
+        if bit is not None and bits == bit:
+            return name
+    return '%#x' % bits
+
+
+def parse_button(text):
+    """--button value -> (label, bit mask)."""
+    text = text.strip().lower()
+    if text == 'any':
+        return 'any button', ANY_BUTTON
+    if text in BUTTON_BITS:
+        if BUTTON_BITS[text] is None:
+            raise argparse.ArgumentTypeError(
+                'the bit of button %s in the input word is not known yet: run with --button any, do a few '
+                'perfect inputs with button %s, Ctrl+C, and the summary gives its bit; then pass --button 0x<bit> '
+                '(or write it in BUTTON_BITS in probe.py)' % (text, text))
+        return 'button ' + text, BUTTON_BITS[text]
+    try:
+        mask = int(text, 0)
+    except ValueError:
+        raise argparse.ArgumentTypeError('%r: give 1, 2, 3, 4, any, or a bit mask such as 0x8000' % text)
+    if not 0 < mask <= 0xffffffff or mask & DIRECTIONS:
+        raise argparse.ArgumentTypeError('%#x: a button bit mask is above the direction bits (0x10 to 0xffffffff)'
+                                         % mask)
+    return 'button ' + button_name(mask), mask
 
 
 def show(word):
-    d = word & 0xf
+    d = word & DIRECTIONS
     dirs = ''.join(c for bit, c in ((UP, 'u'), (DOWN, 'd'), (BACK, 'b'), (FORWARD, 'f')) if d & bit) or 'n'
-    buttons = word & ~0xf
+    buttons = word & ~DIRECTIONS
     out = dirs + ('+2' if buttons & BUTTON_2 else '')
     rest = buttons & ~BUTTON_2
     return out + ('+%#x' % rest if rest else '')
@@ -137,7 +192,11 @@ def show(word):
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Print TEKKEN 8 move numbers live (read only).')
     ap.add_argument('--side', type=int, choices=(1, 2), help='only this player (1 = left at the start)')
-    ap.add_argument('--only-13f', action='store_true', help='only moves that started on a 13f EWGF input')
+    ap.add_argument('--button', type=parse_button, default=parse_button('2'), metavar='1|2|3|4|any|0xBIT',
+                    help='the button of the perfect input to test: f, n (or d), df+<button> on three frames '
+                         'in a row (default 2, the 13f EWGF); any = every button, the summary says which bit')
+    ap.add_argument('--only-perfect', '--only-13f', dest='only_perfect', action='store_true',
+                    help='only moves that started on a perfect input with that button')
     ap.add_argument('--root-rva', type=lambda s: int(s, 0), help='battle root storage rva (overrides the known builds)')
     ap.add_argument('--game', help='TEKKEN 8 folder, to read T8Mods.game from (default: found through Steam)')
     args = ap.parse_args(argv)
@@ -175,15 +234,18 @@ def watch(game, args):
         return 1
     win64 = t8env.find_win64(args.game)
     off = t8env.game_offsets(win64)
-    print('TEKKEN 8 build %s, root storage rva %#x, offsets from %s. Waiting for a match... (Ctrl+C to stop)'
+    label, button = args.button
+    print('TEKKEN 8 build %s, root storage rva %#x, offsets from %s.'
           % (build or 'unknown', root_rva, 'T8Mods.game' if win64 and os.path.isfile(os.path.join(win64, 'T8Mods.game'))
              else 'the built-in defaults'))
+    print('Perfect input tested: f, n (or d), df + %s on three frames in a row. Waiting for a match... '
+          '(Ctrl+C to stop)' % label)
 
     ctypes.WinDLL('winmm').timeBeginPeriod(1)
     sides = [args.side - 1] if args.side else [0, 1]
     history = {s: collections.deque(maxlen=16) for s in (0, 1)}
     last = {s: (None, None) for s in (0, 1)}       # (game frame, move)
-    hits = {s: collections.Counter() for s in (0, 1)}
+    hits = {s: collections.Counter() for s in (0, 1)}   # (move, button bits) -> count
     in_match = False
     try:
         while True:
@@ -211,12 +273,13 @@ def watch(game, args):
                 skipped = last[s][0] is not None and frame - last[s][0] > 1
                 history[s].appendleft(word)
                 if move != last[s][1] and last[s][1] is not None:
-                    is_13f = ewgf_13f(list(history[s]))
-                    if is_13f:
-                        hits[s][move] += 1
-                    if is_13f or not args.only_13f:
-                        print('P%d frame %-8d %5s -> %-5d%s%s | inputs, newest first: %s'
-                              % (s + 1, frame, last[s][1], move, '  13f' if is_13f else '     ',
+                    pressed = perfect_input(list(history[s]), button)
+                    if pressed:
+                        hits[s][move, pressed] += 1
+                    if pressed or not args.only_perfect:
+                        print('P%d frame %-8d %5s -> %-5d%-14s%s | inputs, newest first: %s'
+                              % (s + 1, frame, last[s][1], move,
+                                 '  13f:' + button_name(pressed) if pressed else '',
                                  ' (frames skipped)' if skipped else '',
                                  ' '.join(show(w) for w in list(history[s])[:6])))
                 last[s] = (frame, move)
@@ -225,12 +288,20 @@ def watch(game, args):
         pass
     finally:
         ctypes.WinDLL('winmm').timeEndPeriod(1)
-    print('\nMoves that started on a 13f EWGF input:')
+    print('\nMoves that started on a perfect input (f, n or d, df + %s):' % label)
+    new_bits = set()
     for s in sides:
-        for move, count in hits[s].most_common():
-            print('  P%d  move %d  x%d' % (s + 1, move, count))
+        for (move, bits), count in hits[s].most_common():
+            name = button_name(bits)
+            print('  P%d  move %d  x%d  button %s' % (s + 1, move, count, name))
+            if name.startswith('0x'):
+                new_bits.add(name)
         if not hits[s]:
             print('  P%d  none' % (s + 1))
+    if new_bits:
+        print('Not in BUTTON_BITS yet: %s. A single bit is the button you pressed (several bits: buttons '
+              'pressed together): test it with --button <bit>, or write it in BUTTON_BITS in probe.py.'
+              % ', '.join(sorted(new_bits)))
     return 0
 
 
