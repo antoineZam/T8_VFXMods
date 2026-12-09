@@ -79,21 +79,28 @@ for version in sorted(SRC):
     expect(all(b'\0' + k.encode() + b'\0' in before['T8Mods.asi'] for k in mod['t8mods_own_mods']),
            "every switch of t8mods_own_mods is a key this T8Mods build reads")
     rules = open(os.path.join(w, 'T8Mods.rules'), encoding='utf-8').read()
-    expect(rules.count('[rule ') == 5 and 'condition       = ewgf_13f' in rules, '5 rules, ewgf_13f')
-    for move in (1801, 1791, 1845, 1776, 1937):
+    lines = rules.split('\n')
+    expect(rules.count('[rule ') == 6 and lines.count('condition       = ewgf_13f') == 5
+           and lines.count('condition       = perfect_df3') == 1, '6 rules: 5 ewgf_13f, 1 perfect_df3')
+    for move in (1801, 1791, 1845, 1776, 1937, 1861):
         expect('move            = %d' % move in rules, 'rule for move %d' % move)
     ini_raw = open(os.path.join(w, 'T8Mods.ini'), 'rb').read()
     ini = install.parse_ini(ini_raw.decode())
     expect(ini_raw.count(b'\r\n') == ini_raw.count(b'\n'), 'ini written in CRLF')
     others = {k: v for k, v in ini.items()
-              if k != 'unknown_build' and not k.startswith(tuple(install.prefix(f) for f in mod['fighters']))}
+              if k != 'unknown_build' and not k.startswith(tuple(s['prefix'] for s in install.sparks(mod)))}
     expect(others == {k: '0' for k in mod['t8mods_own_mods']} and 'kazuya_open_air_electric' in others,
            "T8Mods' built-in mods off, nothing else of T8VFX's ini (no setting forced to 0)", str(others))
     expect(ini.get('jin_pewgf') == '1' and ini.get('jin_pewgf_scale') == '1.5' and ini.get('devil_jin_pewgf_color') == 'red'
-           and ini.get('kazuya_pewgf_color') == 'blue', 'mod settings at their defaults (Devil Jin red)')
+           and ini.get('kazuya_pewgf_color') == 'blue' and ini.get('reina_pewgk') == '1'
+           and ini.get('reina_pewgk_color') == 'blue', 'mod settings at their defaults (Devil Jin red, Reina EWGK on)')
     dj_rule = rules.split('[rule devil_jin_pewgf]')[1].split('[rule ')[0]
-    expect('effect          = pewgf_red' in dj_rule and rules.count('effect          = pewgf_blue') == 4,
-           'Devil Jin rule red, the 4 others blue')
+    expect('effect          = pewgf_red' in dj_rule and lines.count('effect          = pewgf_blue') == 4,
+           'Devil Jin rule red, the 4 other EWGF rules blue')
+    ewgk_rule = rules.split('[rule reina_pewgk]')[1].split('[rule ')[0]
+    expect('effect          = pewgf_blue_l_foot' in ewgk_rule and 'blue=pewgf_blue_l_foot, red=pewgf_red_l_foot' in ewgk_rule
+           and '[set pewgf_blue_l_foot]\npart = ' in rules and ' @ L_Foot\n' in rules,
+           'Reina EWGK rule: blue spark on the left foot (sets @ L_Foot)')
     expect(open(os.path.join(w, 'T8Mods.rules.t8vfx'), 'rb').read() == before['T8Mods.rules'], 'T8VFX rules saved byte for byte')
     expect(open(os.path.join(w, 'T8Mods.ini.t8vfx'), 'rb').read() == before['T8Mods.ini'], 'T8VFX ini saved byte for byte')
 
@@ -111,6 +118,29 @@ for version in sorted(SRC):
     for f, data in before.items():
         expect(open(os.path.join(w, f), 'rb').read() == data, '%s back byte for byte' % f)
     expect(not os.path.exists(os.path.join(w, 'T8Mods.rules.t8vfx')), 'backups removed after restore')
+
+print('== a dll patched by an older version of the patch is updated from its .orig')
+latest = next(p for p in patch_t8mods.PATCHES.values() if p.version == LATEST)
+w = game('older-patch')
+dll, orig = os.path.join(w, 'T8Mods.asi'), os.path.join(w, 'T8Mods.asi.orig')
+shutil.copy(dll, orig)
+open(dll, 'ab').write(b'patched by an older mishima-pewgf')
+latest.older.add(hashlib.sha256(open(dll, 'rb').read()).hexdigest())
+rc, out = run('--game', w, '--status')
+expect(rc == 0 and 'older version' in out, '--status: older patch', out)
+rc, out = run('--game', w)
+expect(rc == 0 and 'patch updated' in out and sha(dll) == latest.patched_sha256[:12]
+       and sha(orig) == latest.original_sha256[:12], 'install: patched again from .orig, .orig kept', out)
+open(dll, 'wb').write(open(orig, 'rb').read() + b'patched by an older mishima-pewgf')
+rc, out = run('--game', w, '--uninstall')
+expect(rc == 0 and sha(dll) == latest.original_sha256[:12], 'uninstall: original back from .orig', out)
+w = game('older-patch-no-orig')
+dll = os.path.join(w, 'T8Mods.asi')
+open(dll, 'ab').write(b'patched by an older mishima-pewgf')
+before = {f: open(os.path.join(w, f), 'rb').read() for f in ('T8Mods.asi', 'T8Mods.rules', 'T8Mods.ini')}
+rc, out = run('--game', w)
+expect(rc == 2 and '.orig' in out and all(open(os.path.join(w, f), 'rb').read() == data for f, data in before.items()),
+       'install without .orig: refused with the reason, nothing written', out)
 
 print('== T8VFX came back over us (its files + an unknown newer dll)')
 w = game('t8vfx-again')
@@ -141,7 +171,7 @@ os.chmod(os.path.join(w, 'T8Mods.asi'), 0o666)
 print('== several dlls, foreign dsound.dll, ANSI ini')
 w = game('both'); shutil.copy(os.path.join(SRC[LATEST], 'T8Mods.asi'), os.path.join(w, 'dsound.dll'))
 rc, out = run('--game', w)
-expect(rc == 0 and out.count('ewgf_13f added') == 2, 'T8Mods.asi and dsound.dll both patched', out)
+expect(rc == 0 and out.count(patch_t8mods.DONE_TEXT['original']) == 2, 'T8Mods.asi and dsound.dll both patched', out)
 w = game('foreign'); open(os.path.join(w, 'dsound.dll'), 'wb').write(b'MZ another program')
 rc, out = run('--game', w)
 expect(rc == 0 and open(os.path.join(w, 'dsound.dll'), 'rb').read() == b'MZ another program', 'foreign dsound.dll left alone', out)

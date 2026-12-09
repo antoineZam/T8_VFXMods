@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Install Mishima PEWGF spark: Kazuya's blue spark on a perfect (13f) EWGF for every Mishima.
+"""Install Mishima PEWGF spark: Kazuya's blue spark on a perfect (13f) EWGF for every Mishima,
+and on Reina's perfect EWGK.
 
 Standalone: once T8Mods is in the game folder (installed once by T8VFX), this sets it up to run
 only this mod. The T8VFX app and its other mods are not needed any more:
-  1. patches the T8Mods dll (T8Mods.asi or dsound.dll) to add `condition = ewgf_13f`
-     (patch_t8mods.py; the original is kept as <dll>.orig),
-  2. writes T8Mods.rules from mod/pewgf.json: one rule per Mishima, nothing else,
+  1. patches the T8Mods dll (T8Mods.asi or dsound.dll) to add `condition = ewgf_13f` and
+     `condition = perfect_df3` (patch_t8mods.py; the original is kept as <dll>.orig, and a dll
+     patched by an older version of the patch is updated from it),
+  2. writes T8Mods.rules from mod/pewgf.json: one rule per Mishima and per extra move, nothing else,
   3. writes T8Mods.ini: this mod's settings (values you changed are kept on a new run) and the
      mods built into the T8Mods dll switched off (T8VFX's other mods are rules: they go with
      its T8Mods.rules).
@@ -37,6 +39,7 @@ PAUSED = 'T8Mods.asi.paused'
 BACKUP = '.t8vfx'
 MAX_RULES = 32                         # T8Mods: "more than 32 rules: the extra ones are ignored"
 SETTING_KEYS = ('color', 'delay', 'until_end', 'duration', 'scale', 'every', 'max')
+CONDITIONS = ('ewgf_13f', 'perfect_df3')   # what patch_t8mods.py adds to T8Mods
 ERROR_SHARING_VIOLATION = 32
 
 
@@ -47,58 +50,80 @@ class InstallError(Exception):
 
 
 # ---- the mod ------------------------------------------------------------------------------------
+def sparks(mod):
+    """Every spark rule: each fighter's 13f EWGF, then its other moves ("moves" in pewgf.json, which
+    change any of these fields), as dicts: fighter, key, prefix (the rule's and the ini keys' prefix),
+    what, move, before, condition, socket ('hand' = the rule's hand, else a bone such as L_Foot),
+    settings (the defaults, then the fighter's, then the move's)."""
+    out = []
+    for f in mod['fighters']:
+        ewgf = dict(key='pewgf', what='13f EWGF', move=f['electric'], before=f.get('before', []),
+                    condition='ewgf_13f', socket='hand')
+        for s in [ewgf] + [dict(ewgf, **m) for m in f.get('moves', [])]:
+            out.append(dict(s, fighter=f, prefix='%s_%s' % (f['key'], s['key']),
+                            settings={**mod['settings'], **f.get('settings', {}), **s.get('settings', {})}))
+    return out
+
+
 def load_mod(path=MOD_JSON):
     with open(path, encoding='utf-8') as f:
         mod = json.load(f)
     keys = [f['key'] for f in mod['fighters']]
-    if len(set(keys)) != len(keys) or not all(re.fullmatch(r'[a-z0-9_]+', k) for k in keys):
-        raise InstallError('%s: fighter keys must be unique, lowercase letters, digits and _' % path, 2)
+    rules = sparks(mod)
+    prefixes = [s['prefix'] for s in rules]
+    if len(set(keys)) != len(keys) or len(set(prefixes)) != len(prefixes) \
+            or not all(re.fullmatch(r'[a-z0-9_]+', p) for p in prefixes):
+        raise InstallError('%s: fighter and move keys must be unique, lowercase letters, digits and _' % path, 2)
     if not all(re.fullmatch(r'[a-z0-9_]+', k) for k in mod['t8mods_own_mods']):
         raise InstallError('%s: t8mods_own_mods must be ini keys (lowercase letters, digits and _)' % path, 2)
-    if len(keys) > MAX_RULES:
+    if len(rules) > MAX_RULES:
         raise InstallError('%s: T8Mods reads %d rules at most' % (path, MAX_RULES), 2)
-    for f in mod['fighters']:
-        if not (isinstance(f['electric'], int) and f['electric'] > 0 and f['class'].startswith('BP_Character_')):
-            raise InstallError('%s: bad entry for %s' % (path, f['key']), 2)
-        color = dict(mod['settings'], **f.get('settings', {}))['color']
+    for s in rules:
+        if not (isinstance(s['move'], int) and s['move'] > 0 and s['fighter']['class'].startswith('BP_Character_')
+                and s['condition'] in CONDITIONS and re.fullmatch(r'[A-Za-z0-9_]+', s['socket'])):
+            raise InstallError('%s: bad entry for %s (condition: %s)' % (path, s['prefix'], ' / '.join(CONDITIONS)), 2)
+        color = s['settings']['color']
         if color not in mod['effects']:
-            raise InstallError('%s: %s: color %r is not one of %s' % (path, f['key'], color, ', '.join(mod['effects'])), 2)
+            raise InstallError('%s: %s: color %r is not one of %s' % (path, s['prefix'], color, ', '.join(mod['effects'])), 2)
     return mod
 
 
-def prefix(fighter):
-    return fighter['key'] + '_pewgf'
+def effect_set(color, socket):
+    """The [set] name of an effect colour on a socket."""
+    return 'pewgf_' + color + ('' if socket == 'hand' else '_' + socket.lower())
 
 
 def render_rules(mod):
+    rules = sparks(mod)
     lines = ['; =====================================================================',
              ';  T8Mods.rules - %s (install.py). Do not edit here:' % TAG,
              ';  change mishima-pewgf/mod/pewgf.json, then run install.py again.',
              ';  %s: %s.' % (mod['name'], mod['description']),
-             ';  condition = ewgf_13f is added to T8Mods by patch_t8mods.py: the 13f check of',
-             ';  Kazuya / Devil Jin (f, n or d, df+2 on three frames in a row).',
+             ';  condition = ewgf_13f / perfect_df3 are added to T8Mods by patch_t8mods.py: a perfect',
+             ';  input, f, n or d, df+2 / df+3 on three frames in a row (ewgf_13f = the 13f check of',
+             ';  Kazuya / Devil Jin, perfect_df3 = the same check on button 3).',
              '; =====================================================================',
              'format = 1', '']
-    for color, path in mod['effects'].items():
-        lines += ['[set pewgf_%s]' % color, 'part = %s @ hand' % path, '']
-    choice = ', '.join('%s=pewgf_%s' % (c, c) for c in mod['effects'])
-    for f in mod['fighters']:
-        p = prefix(f)
-        color = dict(mod['settings'], **f.get('settings', {}))['color']
-        before = ' / '.join(map(str, f.get('before', [])))
+    for socket in dict.fromkeys(s['socket'] for s in rules):
+        for color, path in mod['effects'].items():
+            lines += ['[set %s]' % effect_set(color, socket), 'part = %s @ %s' % (path, socket), '']
+    for s in rules:
+        p = s['prefix']
+        choice = ', '.join('%s=%s' % (c, effect_set(c, s['socket'])) for c in mod['effects'])
+        before = ' / '.join(map(str, s['before']))
         lines += ['[rule %s]' % p,
-                  'name            = %s - PEWGF spark (13f EWGF)' % f['name'],
+                  'name            = %s - %s spark (%s)' % (s['fighter']['name'], s['key'].upper(), s['what']),
                   'ini_prefix      = %s' % p,
-                  'character       = %s' % f['class'],
-                  'move            = %d%s' % (f['electric'], ('      ; electric (%s -> %d on a 13f input)'
-                                                              % (before, f['electric'])) if before else ''),
-                  'delay           = %s' % dict(mod['settings'], **f.get('settings', {}))['delay'],
-                  'effect          = pewgf_%s' % color,
+                  'character       = %s' % s['fighter']['class'],
+                  'move            = %d%s' % (s['move'], ('      ; electric (%s -> %d)' % (before, s['move']))
+                                              if before else ''),
+                  'delay           = %s' % s['settings']['delay'],
+                  'effect          = %s' % effect_set(s['settings']['color'], s['socket']),
                   'choice          = %s_color : %s' % (p, choice),
                   'hand            = right',
                   'sound           = %s' % mod['sound'],
                   'sound_when      = part2',
-                  'condition       = ewgf_13f',
+                  'condition       = %s' % s['condition'],
                   'stop            = move_end',
                   'repeat_switch   = yes',
                   'duration_switch = yes',
@@ -124,6 +149,7 @@ def parse_ini(text):
 def render_ini(mod, current):
     """The whole T8Mods.ini. current = values already there (kept for this mod's keys).
     mod['t8mods_own_mods'] = the on/off keys of the mods built into the supported T8Mods dlls."""
+    rules = sparks(mod)
     lines = ['; =====================================================',
              ';  T8Mods.ini - %s: only %s is on.' % (TAG, mod['name']),
              ';  Change a value -> save (Ctrl+S): applied by itself in game.',
@@ -134,15 +160,15 @@ def render_ini(mod, current):
              'unknown_build = %s' % current.get('unknown_build', 'pause'),
              '',
              '; ---------------- %s ----------------' % mod['name'].upper(),
-             '; <fighter>_pewgf = 1 on / 0 off ; _color = %s ; _delay = frames after the electric starts ;'
-             % ' / '.join(mod['effects']),
+             '; <fighter>_pewgf (13f EWGF)%s = 1 on / 0 off ;'
+             % ''.join(', %s (%s)' % (s['prefix'], s['what']) for s in rules if s['key'] != 'pewgf'),
+             '; _color = %s ; _delay = frames after the electric starts ;' % ' / '.join(mod['effects']),
              '; _until_end 1 = until the move ends / 0 = _duration game frames (1-120) ; _scale 0.5-3 ;',
              '; _every = frames between two sparks (0 once, 2-10) ; _max = sparks per move (1-50)']
-    for f in mod['fighters']:
-        p = prefix(f)
-        defaults = dict(mod['settings'], **f.get('settings', {}))
-        lines += ['; %s' % f['name'], '%s = %s' % (p, current.get(p, '1'))]
-        lines += ['%s_%s = %s' % (p, k, current.get('%s_%s' % (p, k), defaults[k])) for k in SETTING_KEYS]
+    for s in rules:
+        p = s['prefix']
+        lines += ['; %s - %s' % (s['fighter']['name'], s['what']), '%s = %s' % (p, current.get(p, '1'))]
+        lines += ['%s_%s = %s' % (p, k, current.get('%s_%s' % (p, k), s['settings'][k])) for k in SETTING_KEYS]
     lines += ['', '; ---------------- MODS BUILT INTO T8MODS: OFF (this install only runs %s;' % mod['name'],
               ";                  T8VFX's other mods are rules, not in T8Mods.rules any more) ----------------"]
     lines += ['%s = 0' % k for k in mod['t8mods_own_mods']]
@@ -230,18 +256,25 @@ def install(win64, mod):
     ini_now = read_text(ini_path) if os.path.isfile(ini_path) else ('', '\r\n')
     rules = render_rules(mod)
     ini = render_ini(mod, parse_ini(ini_now[0]))
+    for name, path, patch, state in active:
+        if state == 'outdated':                # patched again from its .orig: it must be there
+            try:
+                patch_t8mods.read_backup(path, patch)
+            except patch_t8mods.PatchError as e:
+                raise InstallError(str(e), 2)
 
     for name, path, patch, state in active:
         patch_t8mods.patch_file(path)
-        print('%s: T8Mods v%s, %s' % (name, patch.version,
-                                      'ewgf_13f already added' if state == 'patched' else 'ewgf_13f added'))
+        print('%s: T8Mods v%s, %s' % (name, patch.version, patch_t8mods.DONE_TEXT[state]))
     for path, (text, newline) in ((rules_path, rules_now), (ini_path, ini_now)):
         if text and not is_ours(text):
             patch_t8mods.atomic_write(path + BACKUP, open(path, 'rb').read())     # byte for byte
             print('%s: T8VFX version saved as %s' % (os.path.basename(path), os.path.basename(path + BACKUP)))
     write_text(rules_path, rules, '\n')
     write_text(ini_path, ini, '\r\n')
-    print('T8Mods.rules: %d rules (%s)' % (len(mod['fighters']), ', '.join(f['name'] for f in mod['fighters'])))
+    rules = sparks(mod)
+    print('T8Mods.rules: %d rules (%s)' % (len(rules), ', '.join('%s %s' % (s['fighter']['name'], s['what'])
+                                                                  for s in rules)))
     print('T8Mods.ini: %s settings, T8Mods\' built-in mods off' % mod['name'])
     print('Done. Do not open T8VFX any more: it would put its own files back (then run this again).')
 
@@ -283,7 +316,7 @@ def status(win64):
     dlls = scan_dlls(win64)
     for name, path, patch, state in dlls:
         print('%-18s %s' % (name, 'not a supported T8Mods build' if state == 'unknown' else
-                            'T8Mods v%s, %s' % (patch.version, 'ewgf_13f added' if state == 'patched' else 'not patched')))
+                            'T8Mods v%s, %s' % (patch.version, patch_t8mods.STATE_TEXT[state])))
     if not dlls:
         print('T8Mods is not installed')
     for base in ('T8Mods.rules', 'T8Mods.ini'):
