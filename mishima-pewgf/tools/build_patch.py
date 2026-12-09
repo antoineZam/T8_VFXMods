@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Build ../patches.json: the ewgf_13f patch for every T8Mods build in SPECS.
+"""Build ../patches.json: the ewgf_13f / perfect_df3 patch for every T8Mods build in SPECS.
 
 Developer tool, not needed to install the mod:
     pip install -r tools/requirements.txt
     python tools/build_patch.py <T8Mods.asi of a supported build> [<another build> ...]
 Each dll is matched to its spec by sha256. The tool assembles the code caves (keystone),
 checks every replaced byte, refuses a hook that another branch of the dll jumps into, adds
-unwind info chained to the function each cave runs in, applies the patch to the dll in memory
-and stores the result's sha256. Keep the patches of the builds you did not pass on the command
-line: they are read back from patches.json.
+unwind info chained to the function each cave runs in (none for a leaf function: parent None),
+applies the patch to the dll in memory and stores the result's sha256. When that sha256
+changes, the previous one goes to older_patched_sha256, so that install.py can update a dll
+patched by an older version (from its .orig). Keep the patches of the builds you did not pass
+on the command line: they are read back from patches.json.
 
 To support a new T8Mods build: find the four places below again in its code (strings
 "just_frame_df2", "condition (none|...", RULE_NOT_JUST_FRAME, the 13f check), add a spec, run
@@ -27,73 +29,82 @@ import pefile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(os.path.dirname(HERE), 'patches.json')
-NAME = b'ewgf_13f'
+# The condition values the patch adds (in .rdata, 16 bytes each, for the parser), with the value the
+# loader stores in the rule's just-frame byte (T8Mods: 0 = none, 1 = just_frame_df2):
+#   ewgf_13f    2  f, n (or d), df+2 on three frames in a row: the dll's own 13f check (CHECK_13F)
+#   perfect_df3 3  the same input with button 3 (Reina's f,n,d,df:3): cave_perfect with BUTTON_3
+NAMES = [('NAME', b'ewgf_13f'), ('NAME_DF3', b'perfect_df3')]
+BUTTON_3 = 0x1000                        # button 3's bit in the input word (probe.BUTTON_BITS['3'])
+
+
+def text(s):
+    """The bytes of s as a little-endian immediate (to compare them with one cmp)."""
+    return '%#x' % int.from_bytes(s, 'little')
+
+
+# A perfect electric input on one button: the dll's 13f check (CHECK_13F) with the button as a
+# parameter. rcx = input history (16 int32, newest first; entries at +0x40), edx = the button's bit.
+# Within the last 6 frames, the frame N where the button is pressed (held on N, not on N-1) is
+# down-forward (or down-back), N-1 is neutral or down, N-2 is forward (or back) alone: al = 1, else 0.
+# Leaf function (no stack, volatile registers only), so no unwind info.
+PERFECT = [
+    'mov r10d, edx',                         # the button's bit
+    'mov r11d, dword ptr [rcx + 0x40]',      # entries in the history
+    'xor edx, edx',                          # frame i = 0
+    'cmp r11d, 2',
+    'jle no',
+    'lea r8, [rcx + 4]',                     # &history[i + 1]
+    'frame:',
+    'cmp edx, 6',
+    'jge no',
+    'mov ecx, dword ptr [r8 - 4]',           # history[i]
+    'cmp ecx, -1',
+    'je skip',
+    'test ecx, r10d',
+    'je skip',
+    'mov r9d, dword ptr [r8]',               # history[i + 1]
+    'cmp r9d, -1',
+    'je no',
+    'test r9d, r10d',
+    'je pressed',                            # pressed on frame i
+    'skip:',
+    'inc edx',
+    'add r8, 4',
+    'lea eax, [rdx + 2]',
+    'cmp eax, r11d',
+    'jl frame',
+    'no:',
+    'xor al, al',
+    'ret',
+    'pressed:',
+    'mov edx, dword ptr [r8 + 4]',           # history[i + 2]
+    'cmp edx, -1',
+    'je no',
+    'and ecx, 0xf',                          # directions only
+    'and r9d, 0xf',
+    'and edx, 0xf',
+    'mov r10d, 8',                           # df: f two frames before
+    'cmp ecx, 0xa',
+    'je dirs',
+    'mov r10d, 4',                           # db: b two frames before
+    'cmp ecx, 6',
+    'jne no',
+    'dirs:',
+    'test r9d, 0xfffffffd',                  # one frame before: neutral or down
+    'jne no',
+    'cmp edx, r10d',
+    'jne no',
+    'mov al, 1',
+    'ret',
+]
 
 # Per build: the hooks (site, bytes replaced, what goes there) and the caves they jump to.
 # In cave code: {label} = absolute address of a label/symbol, {rip:sym} = rip-relative operand to sym.
-# Symbols: NAME (the condition name in .rdata), every cave name, and the ones in 'symbols'.
+# Symbols: NAMES (the condition names in .rdata), every cave name (a cave may only use the ones
+# laid out before it), and the ones in 'symbols'.
+# T8Mods 2.2.31 (sha256 26b98c5b...) is no longer supported: perfect_df3 does not fit in its .text
+# slack (0xc0 bytes), and T8VFX has served 2.2.32 since 2026-12-02. Its spec is in the git history.
 SPECS = [
-    dict(
-        version='2.2.31',
-        sha256='26b98c5b62b29e0d9341823ffd56919d51319ac9d4d1f349161ed9daa1a20927',
-        symbols=dict(STR_EQ=0x22a2, CHECK_13F=0x75ab0),
-        caves=[
-            # parser: the value of "condition" is not none / just_frame_df2 (error path at 0x681d7)
-            dict(name='cave_parse', parent=0x66f60, asm=[
-                'lea rdx, [{rip:NAME}]',
-                'lea rcx, [r13 + 0x20]',             # the value (std::string)
-                'call {STR_EQ}',                     # std::string == const char*
-                'test al, al',
-                'jne 0x6889f',                       # accepted
-                'xor r12b, r12b',                    # original bytes at 0x681d7
-                'mov byte ptr [rsp + 0x40], r12b',
-                'jmp 0x681df',                       # "condition (none|just_frame_df2)" error
-            ]),
-            # loader: condition string (rcx = data, r8 = length) -> just-frame byte [rbp+0x229]
-            dict(name='cave_load', parent=0x8d940, asm=[
-                'cmp r8, 8',
-                'jne orig',
-                'movabs rax, 0x6633315f66677765',    # "ewgf_13f"
-                'cmp qword ptr [rcx], rax',
-                'jne 0x8f085',                       # unknown -> 0
-                'mov byte ptr [rbp + 0x229], 2',     # 2 = ewgf_13f
-                'jmp 0x8f08c',
-                'orig:',
-                'cmp r8, 0xe',                       # original bytes at 0x8f007
-                'jne 0x8f085',
-                'jmp 0x8f00d',                       # memcmp "just_frame_df2"
-            ]),
-            # rule move start, just-frame check entry (rsi = rule, [rsp+0x38] = input history)
-            dict(name='cave_check', parent=0x5c8af, asm=[
-                'cmp byte ptr [rsi + 0xd9], 2',
-                'je ewgf',
-                'mov ecx, r15d',                     # original bytes at 0x5ce0b
-                'mov rdx, qword ptr [rsp + 0x40]',
-                'jmp 0x5ce13',                       # just-frame loop
-                'ewgf:',
-                'mov rcx, qword ptr [rsp + 0x38]',
-                'call {CHECK_13F}',                  # the 13f check of Kazuya / Devil Jin
-                'test al, al',
-                'jne 0x5cd44',                       # 13f -> effect
-                'jmp 0x5ce5f',                       # not 13f -> RULE_NOT_JUST_FRAME, no effect
-            ]),
-        ],
-        hooks=[
-            dict(site=0x681d7, size=8, asm='jmp {cave_parse}', what='parser: unknown condition value'),
-            dict(site=0x8f007, size=6, asm='jmp {cave_load}', what='loader: cmp r8, 14 (len "just_frame_df2")'),
-            dict(site=0x5ccc9, size=5, asm='jmp 0x5ce0b', what='move start, < 16 frames: enter at 0x5ce0b (was 0x5ce0e, same ecx = 0)'),
-            dict(site=0x5ce0b, size=8, asm='jmp {cave_check}', what='move start: just-frame check entry'),
-        ],
-        tests=dict(
-            check_fn=0x75ab0,
-            check=dict(entry=0x5ce0b, rule='rsi', flag=0xd9, hist=('rsp', 0x38), loop_rdx=('rsp', 0x40),
-                       loop=0x5ce13, spawn=0x5cd44, fail=0x5ce5f, short_jmp=(0x5ccc9, 0x5ce0b)),
-            load=dict(entry=0x8f007, ptr='rcx', length='r8', ewgf_stop=0x8f08c, flag=('mem', 'rbp', 0x229),
-                      none_stop=0x8f085, jf_stop=0x8f00d),
-            parse=dict(entry=0x681d7, value=('r13', 0x20), ok=0x6889f, error=0x681df,
-                       error_flag=('mem', 'rsp', 0x40)),
-        ),
-    ),
     dict(
         version='2.2.32',
         sha256='9d813377db4fd8f108512ae82f400ed0403ecee5afe60b83a116b0bbe6263794',
@@ -106,6 +117,11 @@ SPECS = [
                 'call {STR_EQ}',
                 'test al, al',
                 'jne 0x68d03',                       # accepted
+                'lea rdx, [{rip:NAME_DF3}]',
+                'mov rcx, r14',
+                'call {STR_EQ}',
+                'test al, al',
+                'jne 0x68d03',
                 'xor r13b, r13b',                    # original bytes at 0x692b9
                 'lea rdx, [{rip:COND_ERROR}]',       # "condition (none|just_frame_df2|combo_counted)"
                 'jmp 0x692c3',
@@ -113,30 +129,52 @@ SPECS = [
             # loader: condition string (r9 = data, rcx = length); 0x8ff6b stores al in [rbp+0x209]
             dict(name='cave_load', parent=0x8e900, asm=[
                 'cmp rcx, 8',
-                'jne orig',
-                'movabs rax, 0x6633315f66677765',    # "ewgf_13f"
+                'jne df3',
+                'movabs rax, ' + text(b'ewgf_13f'),
                 'cmp qword ptr [r9], rax',
                 'jne 0x8ff69',                       # unknown -> 0
                 'mov al, 2',                         # 2 = ewgf_13f
+                'jmp 0x8ff6b',
+                'df3:',
+                'cmp rcx, 11',
+                'jne orig',
+                'movabs rax, ' + text(b'perfect_'),
+                'cmp qword ptr [r9], rax',
+                'jne 0x8ff69',
+                'cmp word ptr [r9 + 8], ' + text(b'df'),
+                'jne 0x8ff69',
+                'cmp byte ptr [r9 + 10], ' + text(b'3'),
+                'jne 0x8ff69',
+                'mov al, 3',                         # 3 = perfect_df3
                 'jmp 0x8ff6b',
                 'orig:',
                 'cmp rcx, 0xe',                      # original bytes at 0x8ff49
                 'jne 0x8ff69',
                 'jmp 0x8ff4f',                       # memcmp "just_frame_df2"
             ]),
-            # rule move start (rsi = rule, [rbp+0x38] = input history, [rbp-0x10] = history + 4)
+            dict(name='cave_perfect', parent=None, asm=PERFECT),
+            # rule move start (rsi = rule, [rbp+0x38] = input history, [rbp-0x10] = history + 4).
+            # Every non-zero just-frame byte comes here (0x5d741: 0 = no condition, straight to the effect).
             dict(name='cave_check', parent=0x5c91d, asm=[
                 'cmp byte ptr [rsi + 0xd9], 2',
                 'je ewgf',
+                'cmp byte ptr [rsi + 0xd9], 3',
+                'je df3',
                 'mov ecx, r15d',                     # original bytes at 0x5d902
                 'mov rdx, qword ptr [rbp - 0x10]',
                 'jmp 0x5d910',                       # just-frame loop
                 'ewgf:',
                 'mov rcx, qword ptr [rbp + 0x38]',
                 'call {CHECK_13F}',
+                'jmp result',
+                'df3:',
+                'mov rcx, qword ptr [rbp + 0x38]',
+                'mov edx, %#x' % BUTTON_3,
+                'call {cave_perfect}',
+                'result:',
                 'test al, al',
-                'jne 0x5d834',                       # 13f -> effect
-                'jmp 0x5d95c',                       # not 13f -> RULE_NOT_JUST_FRAME, no effect
+                'jne 0x5d834',                       # perfect input -> effect
+                'jmp 0x5d95c',                       # not -> RULE_NOT_JUST_FRAME, no effect
             ]),
         ],
         hooks=[
@@ -149,7 +187,7 @@ SPECS = [
             check_fn=0x76980,
             check=dict(entry=0x5d902, rule='rsi', flag=0xd9, hist=('rbp', 0x38), loop_rdx=('rbp', -0x10),
                        loop=0x5d910, spawn=0x5d834, fail=0x5d95c, short_jmp=(0x5d769, 0x5d902)),
-            load=dict(entry=0x8ff49, ptr='r9', length='rcx', ewgf_stop=0x8ff6b, flag=('reg', 'al'),
+            load=dict(entry=0x8ff49, ptr='r9', length='rcx', flag_stop=0x8ff6b, flag=('reg', 'al'),
                       none_stop=0x8ff69, jf_stop=0x8ff4f),
             parse=dict(entry=0x692b9, value=('r14', 0), ok=0x68d03, error=0x692c3,
                        error_flag=('reg', 'r13b')),
@@ -234,9 +272,12 @@ def build(spec, data):
     img = Image(data)
     text_lo, text_hi = img.slack('.text')
     rdata_lo, rdata_hi = img.slack('.rdata')
-    name_rva = rdata_lo
-    unwind_rva = rdata_lo + 0x10
-    symbols = dict(spec['symbols'], NAME=name_rva)
+    symbols = dict(spec['symbols'])
+    rdata = b''                               # the condition names, 16 bytes each, then the unwind info
+    for sym, name in NAMES:
+        symbols[sym] = rdata_lo + len(rdata)
+        rdata += name + b'\0' * (0x10 - len(name))
+    unwind_rva = rdata_lo + len(rdata)
 
     # caves, laid out one after the other in the .text slack (16-byte aligned)
     pc, caves = text_lo, []
@@ -280,20 +321,22 @@ def build(spec, data):
                     if other['site'] < t < other['site'] + other['size']:
                         raise SystemExit('%s: hook %#x jumps inside hook %#x' % (spec['version'], h['site'], other['site']))
 
-    # .rdata: condition name + one chained UNWIND_INFO per cave (v1, UNW_FLAG_CHAININFO, no codes)
+    # .rdata: condition names + one chained UNWIND_INFO per non-leaf cave (v1, UNW_FLAG_CHAININFO, no codes)
     entries = {e[0]: e for e in img.pdata()}
-    rdata = NAME + b'\0' * (0x10 - len(NAME))
     pdata = []
-    for i, (cave, start, blob, listing) in enumerate(caves):
+    for cave, start, blob, listing in caves:
+        if cave['parent'] is None:            # leaf function: no stack, no unwind info needed
+            continue
         parent = entries.get(cave['parent'])
         if not parent:
             raise SystemExit('%s: no .pdata entry at %#x' % (spec['version'], cave['parent']))
+        pdata.append([start, start + len(blob), unwind_rva + 0x10 * len(pdata)])
         rdata += bytes([0x21, 0, 0, 0]) + struct.pack('<III', *parent)
-        pdata.append([start, start + len(blob), unwind_rva + 0x10 * i])
     if rdata_lo + len(rdata) > rdata_hi or img.read(rdata_lo, len(rdata)) != bytes(len(rdata)):
         raise SystemExit('%s: no room in .rdata' % spec['version'])
     writes.append(dict(rva=rdata_lo, old=bytes(len(rdata)).hex(), new=rdata.hex(),
-                       what='condition name + unwind info chained to %s' % ', '.join(hex(c['parent']) for c in spec['caves']),
+                       what='condition names + unwind info chained to %s'
+                            % ', '.join(hex(c['parent']) for c in spec['caves'] if c['parent'] is not None),
                        asm=[]))
 
     # exception directory: the cave entries go right after it. What is there now must be unused:
@@ -308,7 +351,7 @@ def build(spec, data):
         if any(triple) and triple not in in_dir:
             raise SystemExit('%s: %#x after the exception directory is in use' % (spec['version'], ex_end + i))
     writes.append(dict(rva=ex_end, old=old.hex(), new=blob.hex(),
-                       what='exception directory: entries of the %d caves' % len(pdata), asm=[]))
+                       what='exception directory: entries of the %d non-leaf caves' % len(pdata), asm=[]))
     grow = {'.text': end - img.secs['.text'].VirtualAddress,
             '.rdata': rdata_lo + len(rdata) - img.secs['.rdata'].VirtualAddress}
     patch = dict(version=spec['version'], writes=writes, grow=grow, pdata=pdata)
@@ -326,12 +369,20 @@ def main(argv):
     except OSError:
         table = {}
     specs = {s['sha256']: s for s in SPECS}
+    for digest in [d for d in table if d not in specs]:      # a build no longer in SPECS
+        print('T8Mods %s: dropped (no spec)' % table.pop(digest)['version'])
     for path in argv:
         data = open(path, 'rb').read()
         digest = hashlib.sha256(data).hexdigest()
         if digest not in specs:
             raise SystemExit('%s: no spec for sha256 %s' % (path, digest))
-        table[digest] = build(specs[digest], data)
+        old, new = table.get(digest, {}), build(specs[digest], data)
+        older = old.get('older_patched_sha256', [])
+        if old.get('patched_sha256') not in (None, new['patched_sha256'], *older):
+            older = older + [old['patched_sha256']]
+        if older:
+            new['older_patched_sha256'] = older
+        table[digest] = new
         print('T8Mods %s: %d writes, patched sha256 %s' % (specs[digest]['version'], len(table[digest]['writes']),
                                                           table[digest]['patched_sha256']))
     table = dict(sorted(table.items(), key=lambda kv: [int(x) for x in kv[1]['version'].split('.')]))

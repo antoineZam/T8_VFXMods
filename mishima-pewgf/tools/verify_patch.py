@@ -4,14 +4,19 @@
 Developer tool (pip install -r tools/requirements.txt):
     python tools/verify_patch.py <T8Mods.asi of a supported build> [...]
 For each dll: applies its patch, checks the PE (sections, sorted exception directory, each
-cave found with unwind info chained to the function it runs in), then runs the patched code
-with unicorn:
+non-leaf cave found with unwind info chained to the function it runs in, the leaf one without),
+then runs the patched code with unicorn:
   * the dll's 13f check against probe.ewgf_13f on fixed and random input histories,
+  * cave_perfect (the 13f check with the button as a parameter): on button 2 = the dll's 13f
+    check, on button 3 = probe.perfect_input(history, button 3), fixed and random histories,
   * the move-start hook: ewgf_13f + 13f input -> effect, + slower input -> no effect,
-    just_frame_df2 -> the dll's own just-frame loop, short history -> same entry,
-  * the loader hook: "ewgf_13f" -> flag 2, other values -> the dll's own path,
-  * the parser hook (the dll's own string compare, imports stubbed): "ewgf_13f" accepted,
-    anything else -> the dll's own error.
+    perfect_df3 + perfect df+3 -> effect, + slower df+3 or a perfect df+2 -> no effect,
+    ewgf_13f + a perfect df+3 -> no effect, just_frame_df2 -> the dll's own just-frame loop,
+    short history -> same entry,
+  * the loader hook: "ewgf_13f" -> flag 2, "perfect_df3" -> flag 3, other values -> the dll's
+    own path,
+  * the parser hook (the dll's own string compare, imports stubbed): "ewgf_13f" and
+    "perfect_df3" accepted, anything else -> the dll's own error.
 Exit code 0 when every check passes.
 """
 import hashlib
@@ -40,6 +45,7 @@ STR = 0x10030000
 FRAME = 0x10040000
 STUB = 0x20000000
 TWO = 0x8000            # input word: button 2
+THREE = build_patch.BUTTON_3
 F, B, D = 0x8, 0x4, 0x2  # directions, relative to the side the fighter faces: forward, back, down
 REG = {n[len('UC_X86_REG_'):].lower(): getattr(X, n) for n in dir(X) if n.startswith('UC_X86_REG_')}
 
@@ -113,9 +119,12 @@ class Emu:
         self.uc.mem_write(HIST, struct.pack('<16i', *arr) + struct.pack('<i', len(entries)))
 
 
-def native_13f(emu, fn, entries):
+def native_13f(emu, fn, entries, button=None):
+    """Run a check function of the patched dll on a history: fn(rcx = history[, edx = button])."""
     emu.history(entries)
     emu.reg('rcx', HIST)
+    if button is not None:
+        emu.reg('rdx', button)
     emu.reg('rsp', STACK)
     emu.uc.mem_write(STACK, struct.pack('<Q', BASE + 0xdead0))
     at = emu.run(fn, {0xdead0}, 2000)
@@ -134,10 +143,13 @@ def verify(spec, data):
     ex = pe.OPTIONAL_HEADER.DATA_DIRECTORY[3]
     ents = [struct.unpack_from('<III', img, ex.VirtualAddress + i) for i in range(0, ex.Size, 12)]
     check(all(ents[i][1] <= ents[i + 1][0] for i in range(len(ents) - 1)), 'exception directory sorted, no overlap')
-    for cave, (b, e, u) in zip(spec['caves'], patch.pdata):
+    for cave, (b, e, u) in zip([c for c in spec['caves'] if c['parent'] is not None], patch.pdata):
         chained = struct.unpack_from('<III', img, u + 4)
         check(img[u] == 0x21 and chained[0] == cave['parent'] and chained in ents,
               '%s [%#x,%#x) unwinds through %#x' % (cave['name'], b, e, cave['parent']))
+    perfect = next(rva for rva, old, new, what in patch.writes if what == 'cave_perfect')
+    check(not any(b <= perfect < e for b, e, u in ents), 'cave_perfect %#x: leaf, no unwind entry' % perfect)
+    check(THREE == probe.BUTTON_BITS['3'], "button 3's bit = probe.BUTTON_BITS['3'] (%#x)" % THREE)
     imports = {imp.address - BASE: (imp.name or b'?').decode() for d in pe.DIRECTORY_ENTRY_IMPORT for imp in d.imports}
     t = spec['tests']
 
@@ -156,6 +168,27 @@ def verify(spec, data):
         ok &= native_13f(emu, t['check_fn'], h) == probe.ewgf_13f(h)
     check(ok, '13f check at %#x = probe.ewgf_13f (7 fixed + 1500 random histories)' % t['check_fn'])
 
+    # cave_perfect: the same check, the button as a parameter
+    ok = all(native_13f(emu, perfect, h, TWO) == want for h, want in fixed)
+    for _ in range(1500):
+        h = [rnd.choice(vals) for _ in range(rnd.randint(0, 16))]
+        if rnd.random() < 0.3:
+            h = ([rnd.choice(vals) for _ in range(rnd.randint(0, 5))] + [F | D | TWO, rnd.choice([0, D, F | D]), F] + h)[:16]
+        ok &= native_13f(emu, perfect, h, TWO) == native_13f(emu, t['check_fn'], h)
+    check(ok, 'cave_perfect on button 2 = the dll\'s 13f check (7 fixed + 1500 random histories)')
+    fixed3 = [([F | D | THREE, 0, F], True), ([F | D | THREE, D, F], True), ([D, F | D | THREE, F | D | THREE, 0, F], True),
+              ([F | D | THREE, D, 0, F], False), ([F | D | TWO, 0, F], False), ([F | D | THREE, F | D, 0, F], False),
+              ([F | D | THREE | TWO, 0, F], True), ([-1, -1, -1], False)]
+    ok = all(native_13f(emu, perfect, h, THREE) == want == bool(probe.perfect_input(h, THREE)) for h, want in fixed3)
+    vals3 = [-1, 0, 1, 2, 4, 6, 8, 10, F | D | THREE, B | D | THREE, D | THREE, THREE, F | THREE, F | D | TWO,
+             F | D | TWO | THREE, THREE | TWO, F | D]
+    for _ in range(1500):
+        h = [rnd.choice(vals3) for _ in range(rnd.randint(0, 16))]
+        if rnd.random() < 0.3:
+            h = ([rnd.choice(vals3) for _ in range(rnd.randint(0, 5))] + [F | D | THREE, rnd.choice([0, D, F | D]), F] + h)[:16]
+        ok &= native_13f(emu, perfect, h, THREE) == bool(probe.perfect_input(h, THREE))
+    check(ok, 'cave_perfect on button 3 = probe.perfect_input (%d fixed + 1500 random histories)' % len(fixed3))
+
     # move-start hook
     c = t['check']
 
@@ -173,6 +206,10 @@ def verify(spec, data):
         return at, emu.reg('rdx'), emu.reg('rcx') & 0xffffffff
     check(move_start(2, [F | D | TWO, 0, F])[0] == c['spawn'], 'ewgf_13f + 13f input -> effect (%#x)' % c['spawn'])
     check(move_start(2, [F | D | TWO, D, 0, F])[0] == c['fail'], 'ewgf_13f + slower input -> no effect (%#x)' % c['fail'])
+    check(move_start(3, [F | D | THREE, 0, F])[0] == c['spawn'], 'perfect_df3 + perfect df+3 -> effect')
+    check(move_start(3, [F | D | THREE, D, 0, F])[0] == c['fail'], 'perfect_df3 + slower df+3 -> no effect')
+    check(move_start(3, [F | D | TWO, 0, F])[0] == c['fail'], 'perfect_df3 + perfect df+2 -> no effect')
+    check(move_start(2, [F | D | THREE, 0, F])[0] == c['fail'], 'ewgf_13f + perfect df+3 -> no effect')
     at, rdx, ecx = move_start(1, [F | D | TWO, 0, F])
     check(at == c['loop'] and rdx == HIST + 4 and ecx == 0, 'just_frame_df2 -> own loop %#x, same registers' % c['loop'])
     site, target = c['short_jmp']
@@ -190,13 +227,15 @@ def verify(spec, data):
         emu.reg('rax', 0x77)
         if ld['flag'][0] == 'mem':
             emu.mem(ld['flag'][1:], b'\x77')
-        at = emu.run(ld['entry'], {ld['ewgf_stop'], ld['none_stop'], ld['jf_stop']})
+        at = emu.run(ld['entry'], {ld['flag_stop'], ld['none_stop'], ld['jf_stop']})
         flag = emu.uc.mem_read(emu.mem(ld['flag'][1:]), 1)[0] if ld['flag'][0] == 'mem' else emu.reg('rax') & 0xff
         return at, flag
-    check(load('ewgf_13f') == (ld['ewgf_stop'], 2), 'loader: ewgf_13f -> flag 2')
+    check(load('ewgf_13f') == (ld['flag_stop'], 2), 'loader: ewgf_13f -> flag 2')
+    check(load('perfect_df3') == (ld['flag_stop'], 3), 'loader: perfect_df3 -> flag 3')
     check(load('just_frame_df2')[0] == ld['jf_stop'], 'loader: just_frame_df2 -> own path')
     check(load('none')[0] == ld['none_stop'], 'loader: none -> own path')
-    check(load('ewgf_13x')[0] == ld['none_stop'], 'loader: ewgf_13x -> unknown, flag 0 path')
+    for bad in ('ewgf_13x', 'perfect_df2', 'perfect_dg3', 'perfecx_df3', 'perfect_df'):
+        check(load(bad)[0] == ld['none_stop'], 'loader: %s -> unknown, flag 0 path' % bad)
 
     # parser hook
     pa = t['parse']
@@ -221,7 +260,8 @@ def verify(spec, data):
         flag = emu.uc.mem_read(emu.mem(where), 1)[0] if kind == 'mem' else emu.reg(where[0][:-1]) & 0xff
         return at, flag
     check(parse('ewgf_13f')[0] == pa['ok'], 'parser: ewgf_13f accepted')
-    for bad in ('ewgf_13g', 'bogus', 'ewgf_13f_long_value'):
+    check(parse('perfect_df3')[0] == pa['ok'], 'parser: perfect_df3 accepted')
+    for bad in ('ewgf_13g', 'bogus', 'ewgf_13f_long_value', 'perfect_df4', 'perfect_df3x'):
         at, flag = parse(bad)
         check(at == pa['error'] and flag == 0, 'parser: %r -> own error, flag cleared' % bad)
 
