@@ -27,10 +27,13 @@ uint32_t PerfectInput(const History& h, uint32_t button);
 // "df+2", "n", "b+0x40"... as probe.py shows inputs.
 std::string Show(uint32_t word);
 
-// One sampling source (the game-thread hook, or the polling thread). Used by one thread only; stats are atomic.
+// Called on each move change, after the frame's input word is in the history.
+using MoveFn = void (*)(int side, uint32_t frame, uint32_t from, uint32_t to, const History& history);
+
+// Reads both players once per game frame. Used by one thread only (the game thread); stats are atomic.
 class Tracker {
    public:
-    explicit Tracker(const char* tag) : tag_(tag) {}
+    explicit Tracker(const char* tag, MoveFn onMove = nullptr) : tag_(tag), onMove_(onMove) {}
     // Reads both players; logs a line on each move change. Returns true when a new frame was seen on a side.
     bool Sample(const uintptr_t players[2], const game::Offsets& o);
     // Coverage of the match that just ended (any thread); the owning thread forgets it at its next Sample.
@@ -49,6 +52,7 @@ class Tracker {
     };
     void ResetSide(Side& s, uintptr_t player);
     const char* tag_;
+    MoveFn onMove_;
     Side side_[2];
     std::atomic<bool> resetRequested_{false};
 };

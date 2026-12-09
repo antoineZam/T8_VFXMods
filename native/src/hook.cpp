@@ -31,9 +31,9 @@ ProcessEventFn OriginalFor(void* self) {
     return g_patched[0].original;  // cannot happen: only objects using a patched vtable land here
 }
 
-void RunCallback(Callback cb, void* self, void* function) {
+void RunCallback(Callback cb, void* self, void* function, void* parms) {
     __try {
-        cb(reinterpret_cast<uintptr_t>(self), reinterpret_cast<uintptr_t>(function));
+        cb(reinterpret_cast<uintptr_t>(self), reinterpret_cast<uintptr_t>(function), reinterpret_cast<uintptr_t>(parms));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         ++g_faults;
     }
@@ -42,7 +42,7 @@ void RunCallback(Callback cb, void* self, void* function) {
 void __fastcall Hook(void* self, void* function, void* parms) {
     ProcessEventFn original = OriginalFor(self);
     ++g_calls;
-    if (Callback cb = g_callback.load(std::memory_order_acquire)) RunCallback(cb, self, function);
+    if (Callback cb = g_callback.load(std::memory_order_acquire)) RunCallback(cb, self, function, parms);
     original(self, function, parms);
 }
 

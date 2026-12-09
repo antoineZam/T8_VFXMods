@@ -1,19 +1,20 @@
 // MishimaSparks: native TEKKEN 8 mod loaded by the Ultimate ASI Loader (dinput8.dll).
-// Milestone 2: both fighters' move, frame and input read every frame, move changes logged. Two sources side by
-// side, to compare: HOOK (game thread, our function in the fighters' ProcessEvent vtable slot) and POLL (a thread
-// reading every millisecond, as probe.py does). Still read only: nothing is called in the game.
+// Milestone 3: both fighters read every frame on the game thread (our function in the fighters' ProcessEvent
+// vtable slot); when a spark's electric starts, the decision is logged (perfect input, or no input data for the
+// CPU / dummy side), to compare with T8Mods.log. Which actor plays which side is found at each match.
+// Still read only: nothing is called in the game.
 #include <windows.h>
-#include <timeapi.h>
 
-#include <algorithm>
 #include <atomic>
 #include <string>
 #include <vector>
 
+#include "fighters.h"
 #include "game.h"
 #include "hook.h"
 #include "log.h"
 #include "mem.h"
+#include "rules.h"
 #include "track.h"
 #include "ue.h"
 #include "version.h"
@@ -80,7 +81,7 @@ void LogT8Mods() {
 
 // ---- reflection (looked up once, not called yet) ------------------------------------------------------------
 const char* kFunctions[] = {
-    "/Script/Engine.Actor:ReceiveTick",
+    "/Script/Polaris.PolarisCharacterActor:OnPlayerMotionShift",
     "/Script/Niagara.NiagaraFunctionLibrary:SpawnSystemAttached",
     "/Script/Engine.SceneComponent:DoesSocketExist",
     "/Script/Engine.SceneComponent:SetRelativeScale3D",
@@ -93,7 +94,7 @@ const char* kEffects[] = {  // mishima-pewgf/mod/pewgf.json: blue, red, gold
     "/Game/Effect/PolarisKGRwork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22_Red.ns_ef_cmnSpecialShot22_Red",
     "/Game/Effect/PolarisV108Work/Common/NiagaraSystem/NS_EF_SpecialParticle03.NS_EF_SpecialParticle03",
 };
-std::atomic<uintptr_t> g_receiveTick{0};
+std::atomic<uintptr_t> g_motionShift{0};
 
 void LogReflection() {
     std::vector<std::string> paths(std::begin(kFunctions), std::end(kFunctions));
@@ -103,13 +104,18 @@ void LogReflection() {
         bool ok = ue::FindFieldLayout(found[1], "SystemTemplate", r);
         Log("FFIELD_LAYOUT %s %s", ok ? "found:" : "NOT FOUND:", r.c_str());
     }
-    g_receiveTick = found[0];
-    for (size_t i = 0; i < paths.size(); ++i)
-        if (found[i])
-            Log("UFUNCTION %s = %#llx parms_size=%#x", paths[i].c_str(), U(found[i]),
-                RdOr<uint16_t>(found[i] + ue::kFuncParmsSize, 0));
-        else
+    g_motionShift = found[0];
+    for (size_t i = 0; i < paths.size(); ++i) {
+        if (!found[i]) {
             Log("REFLECTION_MISSING %s", paths[i].c_str());
+            continue;
+        }
+        Log("UFUNCTION %s = %#llx parms_size=%#x", paths[i].c_str(), U(found[i]),
+            RdOr<uint16_t>(found[i] + ue::kFuncParmsSize, 0));
+        if (i == 0)
+            for (const ue::Param& p : ue::Params(found[i]))
+                Log("UFUNCTION_PARAM %s %s @%#x size %#x", p.name.c_str(), p.type.c_str(), p.offset, p.size);
+    }
 }
 
 void LogEffects() {
@@ -119,154 +125,88 @@ void LogEffects() {
         Log("NIAGARA_SYSTEM %s %s", found[i] ? "loaded" : "not loaded", paths[i].c_str());
 }
 
-// ---- game thread: the hook's callback -----------------------------------------------------------------------
-track::Tracker g_hookTracker("HOOK");
+// ---- game thread ----------------------------------------------------------------------------------------------
+std::atomic<int> g_decisions[16][2];  // per rule: spark, no spark (this match)
 
-// Which functions ProcessEvent runs on the fighters, during the first 600 frames after the hook went in.
-struct FnCount {
-    std::atomic<uintptr_t> fn{0};
-    std::atomic<uint64_t> count{0};
-};
-constexpr int kHist = 64;
-FnCount g_hist[kHist];
-std::atomic<bool> g_histOpen{true}, g_histLogged{false};
-constexpr uint64_t kHistFrames = 600;
-
-void CountFunction(uintptr_t fn) {
-    for (FnCount& e : g_hist) {
-        uintptr_t cur = e.fn.load(std::memory_order_relaxed);
-        if (cur == fn) {
-            ++e.count;
-            return;
-        }
-        if (!cur) {
-            e.fn = fn;
-            e.count = 1;
-            return;
-        }
-    }
+std::string Inputs(const track::History& h, int n) {
+    std::string out;
+    for (int i = 0; i < n && i < h.n; ++i) out += (i ? " " : "") + track::Show(h.w[i]);
+    return out;
 }
 
-void OnFighterEvent(uintptr_t /*self*/, uintptr_t function) {
-    if (g_histOpen.load(std::memory_order_relaxed)) {
-        CountFunction(function);
-        if (g_hookTracker.Frames(0) >= kHistFrames) g_histOpen = false;
+// The spark decision when a rule's electric starts: a perfect input with the rule's button, or no input data at
+// all (CPU / dummy: T8Mods plays the effect on every electric then).
+void OnMoveChange(int side, uint32_t frame, uint32_t from, uint32_t to, const track::History& h) {
+    fighters::NoteMoveChange(side, frame);
+    if (!rules::IsRuleMove(to)) return;
+    fighters::Actor actor;
+    bool confirmed = fighters::SideActor(side, actor);
+    const rules::Rule* r = nullptr;
+    if (confirmed) {
+        r = rules::Find(actor.cls, to);
+    } else {
+        for (const std::string& cls : fighters::PresentClasses())
+            if ((r = rules::Find(cls, to)) != nullptr) break;
     }
+    if (!r) return;
+    rules::Decision d = rules::Decide(*r, h.w, h.n);
+    ++g_decisions[rules::Index(r)][d.spark ? 0 : 1];
+    Log("DECISION %s %s P%d frame %u %u -> %u: %s%s | inputs, newest first: %s", d.spark ? "SPARK   " : "NO_SPARK", r->key,
+        side + 1, frame, from, to,
+        d.noInputData ? "no input data (CPU or dummy)"
+        : d.pressed   ? (r->button == track::BUTTON_3 ? "perfect f,n,df+3" : "perfect f,n,df+2")
+                      : "not a perfect input",
+        confirmed ? "" : " [sides not known yet: matched on the classes present]", Inputs(h, 6).c_str());
+}
+
+track::Tracker g_tracker("MOVE", &OnMoveChange);
+std::atomic<int> g_motionLogged{0};
+
+void OnFighterEvent(uintptr_t self, uintptr_t function, uintptr_t parms) {
     uintptr_t players[2];
-    if (game::Players(g_rootStorage, g_off, players)) g_hookTracker.Sample(players, g_off);
-}
-
-void LogHistogram() {
-    if (g_histLogged.exchange(true)) return;
-    g_histOpen = false;
-    uint64_t frames = g_hookTracker.Frames(0);
-    std::vector<std::pair<uint64_t, uintptr_t>> rows;
-    for (FnCount& e : g_hist)
-        if (e.fn) rows.push_back({e.count.load(), e.fn.load()});
-    std::sort(rows.begin(), rows.end(), [](auto& a, auto& b) { return a.first > b.first; });
-    Log("PE_FUNCTIONS on the fighters over %llu frames of P1 (%zu functions):", static_cast<unsigned long long>(frames),
-        rows.size());
-    for (size_t i = 0; i < rows.size() && i < 16; ++i)
-        Log("PE_FUNCTION %8llu calls (%.2f per frame) %s%s", static_cast<unsigned long long>(rows[i].first),
-            frames ? double(rows[i].first) / frames : 0.0, ue::PathName(rows[i].second).c_str(),
-            rows[i].second == g_receiveTick ? "  <- Actor:ReceiveTick" : "");
-}
-
-// ---- polling thread (as probe.py: read every millisecond) ---------------------------------------------------
-DWORD WINAPI PollThread(LPVOID) {
-    timeBeginPeriod(1);
-    track::Tracker poll("POLL");
-    bool active = false;
-    for (;;) {
-        uintptr_t players[2];
-        if (game::Players(g_rootStorage, g_off, players) && RdOr<uint32_t>(players[0] + g_off.frame, 0)) {
-            poll.Sample(players, g_off);
-            active = true;
-            Sleep(1);
-        } else {
-            if (active) poll.LogStatsAndReset();
-            active = false;
-            Sleep(50);
+    if (!game::Players(g_rootStorage, g_off, players)) return;
+    g_tracker.Sample(players, g_off);
+    if (function && function == g_motionShift.load(std::memory_order_relaxed)) {
+        uint32_t frames[2] = {g_tracker.LastFrame(0), g_tracker.LastFrame(1)};
+        fighters::NoteMotionShift(self, frames);
+        if (g_motionLogged.fetch_add(1) < 12) {
+            uint8_t bytes[16] = {};
+            SafeCopy(bytes, parms, sizeof bytes);
+            char hex[64] = "";
+            for (int i = 0; i < 16; ++i) snprintf(hex + i * 3, 4, "%02x ", bytes[i]);
+            Log("MOTION_SHIFT on %s parms %s| P1 move %u frame %u, P2 move %u frame %u", ue::ObjName(self).c_str(), hex,
+                RdOr<uint32_t>(players[0] + g_off.move, 0), frames[0], RdOr<uint32_t>(players[1] + g_off.move, 0),
+                frames[1]);
         }
     }
 }
 
-// ---- match setup (watch thread) -----------------------------------------------------------------------------
-struct Fighter {
-    uintptr_t obj;
-    std::string name, cls;
-};
-
-std::vector<Fighter> FighterActors() {
-    std::vector<Fighter> out;
-    int n = ue::NumObjects();
-    for (int i = 0; i < n; ++i) {
-        uintptr_t o = ue::ObjectAt(i);
-        if (!o) continue;
-        std::string cls = ue::ClassName(o);
-        if (cls.rfind("BP_Character_", 0) != 0 || cls.find("_Component") != std::string::npos) continue;
-        std::string name = ue::ObjName(o);
-        if (name.rfind("Default__", 0) == 0) continue;
-        out.push_back({o, name, cls});
-    }
-    return out;
-}
-
-// The qwords of [start, start + size) read 0x200 bytes at a time (an unreadable piece is skipped), as
-// (offset from start, value).
-std::vector<std::pair<size_t, uintptr_t>> Qwords(uintptr_t start, size_t size) {
-    std::vector<std::pair<size_t, uintptr_t>> out;
-    uintptr_t chunk[0x40];
-    for (size_t off = 0; off < size; off += sizeof chunk)
-        if (SafeCopy(chunk, start + off, sizeof chunk))
-            for (size_t i = 0; i < 0x40; ++i) out.push_back({off + i * 8, chunk[i]});
-    return out;
-}
-
-// Where the player structs and the fighter actors point to each other (to know which actor is P1 / P2).
-void LogLinks(const uintptr_t players[2], const std::vector<Fighter>& fighters) {
-    const size_t kActorScan = 0x4000, kPlayerScan = 0x4000, kBack = 0x100;
-    for (int s = 0; s < 2; ++s) {
-        uintptr_t p = players[s];
-        uintptr_t before = RdOr<uintptr_t>(p - 0x90, 0);
-        Log("PLAYER P%d = %#llx move=%u frame=%u input=%#x move_frame=%u; qword at -0x90 = %#llx (rva %#llx)", s + 1, U(p),
-            RdOr<uint32_t>(p + g_off.move, 0), RdOr<uint32_t>(p + g_off.frame, 0), RdOr<uint32_t>(p + g_off.input, 0),
-            RdOr<uint32_t>(p + g_off.moveFrame, 0), U(before), Rva(before));
-    }
-    std::vector<std::pair<size_t, uintptr_t>> playerMem[2] = {Qwords(players[0] - kBack, kPlayerScan + kBack),
-                                                               Qwords(players[1] - kBack, kPlayerScan + kBack)};
-    for (const Fighter& f : fighters) {
-        int hits = 0;
-        for (auto& [off, v] : Qwords(f.obj, kActorScan))
-            for (int s = 0; s < 2 && hits < 12; ++s)
-                if (v >= players[s] - kBack && v < players[s] + kBack) {
-                    Log("LINK %s+%#zx -> P%d%+lld", f.name.c_str(), off, s + 1, static_cast<long long>(v - players[s]));
-                    ++hits;
-                }
-        for (int s = 0; s < 2; ++s)
-            for (auto& [off, v] : playerMem[s])
-                if (v == f.obj && hits < 24) {
-                    Log("LINK P%d%+lld -> %s", s + 1, static_cast<long long>(off) - static_cast<long long>(kBack),
-                        f.name.c_str());
-                    ++hits;
-                }
-        if (!hits) Log("LINK none found for %s", f.name.c_str());
-    }
-}
-
+// ---- watch thread ---------------------------------------------------------------------------------------------
 void SetupMatch(const uintptr_t players[2], bool first) {
-    std::vector<Fighter> fighters = FighterActors();
-    for (const Fighter& f : fighters) {
-        uintptr_t vt = RdOr<uintptr_t>(f.obj, 0);
+    std::vector<fighters::Actor> actors = fighters::FindActors();
+    for (const fighters::Actor& a : actors) {
+        uintptr_t vt = RdOr<uintptr_t>(a.obj, 0);
         std::string r;
         bool ok = hook::HookProcessEvent(g_exe, vt, ue::E.peSlot, r);
-        Log("FIGHTER %s (%s) = %#llx vtable_rva=%#llx hook: %s%s", f.name.c_str(), f.cls.c_str(), U(f.obj), Rva(vt),
+        Log("FIGHTER %s (%s) = %#llx vtable_rva=%#llx hook: %s%s", a.name.c_str(), a.cls.c_str(), U(a.obj), Rva(vt),
             ok ? "" : "FAILED ", r.c_str());
     }
-    LogLinks(players, fighters);
+    fighters::Reset(actors);
+    if (first) LogReflection();
+    fighters::LogRootRefs(RdOr<uintptr_t>(g_rootStorage, 0));
+    fighters::MapByPlayerRefs(players);
     if (first) {
-        LogReflection();
+        fighters::LogActorProperties(actors);
         LogEffects();
+    }
+    if (!fighters::Resolved()) Log("SIDES not known yet: decisions match rules on the classes present until then");
+}
+
+void LogDecisions() {
+    const auto& all = rules::All();
+    for (size_t i = 0; i < all.size(); ++i) {
+        int s = g_decisions[i][0].exchange(0), n = g_decisions[i][1].exchange(0);
+        if (s || n) Log("DECISIONS %s (%s %s): spark %d, no spark %d", all[i].key, all[i].fighter, all[i].what, s, n);
     }
 }
 
@@ -287,10 +227,10 @@ void WatchMatches() {
         if (!now && inMatch) {
             Log("MATCH_LEFT hook_calls=%llu hook_faults=%llu", static_cast<unsigned long long>(hook::Calls()),
                 static_cast<unsigned long long>(hook::Faults()));
-            g_hookTracker.LogStatsAndReset();
-            LogHistogram();
+            g_tracker.LogStatsAndReset();
+            LogDecisions();
+            fighters::LogVotes();
         }
-        if (g_hookTracker.Frames(0) >= kHistFrames && !g_histOpen) LogHistogram();
         inMatch = now;
         active = running;
         Sleep(100);
@@ -330,9 +270,12 @@ DWORD WINAPI MainThread(LPVOID) {
         return 0;
     }
     Log("PROCESS_EVENT %s", r.c_str());
+    std::string list;
+    for (const rules::Rule& rule : rules::All())
+        list += std::string(list.empty() ? "" : ", ") + rule.key + "=" + rule.cls + ":" + std::to_string(rule.move);
+    Log("RULES %zu: %s", rules::All().size(), list.c_str());
 
     hook::SetCallback(&OnFighterEvent);
-    if (HANDLE t = CreateThread(nullptr, 0, PollThread, nullptr, 0, nullptr)) CloseHandle(t);
     WatchMatches();
     return 0;
 }

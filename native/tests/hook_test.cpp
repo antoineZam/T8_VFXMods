@@ -13,7 +13,7 @@ using namespace ms;
 namespace {
 
 int g_originalRuns = 0, g_callbackRuns = 0;
-uintptr_t g_seenSelf = 0, g_seenFn = 0;
+uintptr_t g_seenSelf = 0, g_seenFn = 0, g_seenCbParms = 0;
 void* g_seenParms = nullptr;
 
 void __fastcall Original(void* self, void* fn, void* parms) {
@@ -32,10 +32,11 @@ struct Object {
     const Fn* vtable;
 };
 
-void Callback(uintptr_t self, uintptr_t fn) {
+void Callback(uintptr_t self, uintptr_t fn, uintptr_t parms) {
     ++g_callbackRuns;
     g_seenSelf = self;
     g_seenFn = fn;
+    g_seenCbParms = parms;
 }
 
 void CallSlot1(Object* o, void* fn, void* parms) {
@@ -66,8 +67,9 @@ int main() {
 
     int parms = 7;
     CallSlot1(&obj, reinterpret_cast<void*>(0x1234), &parms);
-    check(g_callbackRuns == 1 && g_seenSelf == reinterpret_cast<uintptr_t>(&obj) && g_seenFn == 0x1234,
-          "callback ran with the object and the function");
+    check(g_callbackRuns == 1 && g_seenSelf == reinterpret_cast<uintptr_t>(&obj) && g_seenFn == 0x1234 &&
+              g_seenCbParms == reinterpret_cast<uintptr_t>(&parms),
+          "callback ran with the object, the function and the parameters");
     check(g_originalRuns == 1 && g_seenParms == &parms, "original ran with the parameters");
     check(hook::Calls() == 1 && hook::Faults() == 0, "one call counted, no fault");
 
@@ -76,7 +78,7 @@ int main() {
     CallSlot1(&obj, nullptr, nullptr);
     check(g_callbackRuns == 2 && g_originalRuns == 2, "still one hook after the second install");
 
-    hook::SetCallback([](uintptr_t, uintptr_t) { *reinterpret_cast<volatile int*>(0x10) = 1; });  // faults
+    hook::SetCallback([](uintptr_t, uintptr_t, uintptr_t) { *reinterpret_cast<volatile int*>(0x10) = 1; });  // faults
     CallSlot1(&obj, nullptr, nullptr);
     check(g_originalRuns == 3 && hook::Faults() == 1, "a faulting callback is stopped, the original still runs");
 

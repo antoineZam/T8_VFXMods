@@ -86,6 +86,7 @@ bool Tracker::Sample(const uintptr_t players[2], const game::Offsets& o) {
             if (p2 || p3) snprintf(flags, sizeof flags, "  perfect:%s%s", p2 ? "2" : "", p3 ? "3" : "");
             Log("%s P%d frame %-8u %5u -> %-5u%-14s%s | inputs, newest first: %s", tag_, side + 1, frame, s.move, move,
                 flags, gap > 1 ? " (frames skipped)" : "", inputs.c_str());
+            if (onMove_) onMove_(side, frame, s.move, move, s.hist);
         }
         s.frame = frame;
         s.move = move;

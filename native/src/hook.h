@@ -9,7 +9,7 @@
 namespace ms::hook {
 
 // Called on the game thread for every ProcessEvent on an object of a hooked class, before the original runs.
-using Callback = void (*)(uintptr_t self, uintptr_t function);
+using Callback = void (*)(uintptr_t self, uintptr_t function, uintptr_t parms);
 void SetCallback(Callback cb);
 
 // Puts our function in `slot` of `vtable` (once per vtable; true if already done). `report` says what happened.
