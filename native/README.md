@@ -32,6 +32,7 @@ build.bat test     -> also the tests below
 | `python tests\check_perfect.py` | the C++ perfect-input check against `mishima-pewgf/probe.py`'s `perfect_input()` on 30 000 histories, buttons 2 and 3 |
 | `build\decide_test.exe` | the spark decision: perfect or slow EWGF / EWGK, the other button, CPU / dummy side (no input data) |
 | `build\settings_test.exe` | `MishimaSparks.ini`: written with the defaults when missing, read back, values clamped, re-read after a change |
+| `build\rollback_test.exe` | the frame counter going back a few frames (rollback): a perfect EWGF played again stays perfect, frames played again with other inputs count, a new round starts a new history |
 | `build\schedule_test.exe` | when the effects appear: +1, +4, +7, +10, +13 frames with the defaults (T8Mods' 5 per spark), move ending early, once, until the move ends, max |
 
 ## Test (milestone 4)
@@ -82,6 +83,15 @@ Unreal objects; the fighters are actors of class `BP_Character_XXX_C`. `ProcessE
 (T8Mods ticks on it too), so the mod puts its function in the `ProcessEvent` slot of their native class's vtable
 (slot 77, shared by every fighter class): no code byte changes, and T8Mods' own hook inside `UObject::ProcessEvent`
 keeps working.
+
+**Rollback.** In matches with rounds the game sometimes goes back a few frames and plays them again (each
+fighter's frame counter goes back, then forward over the same numbers). A frame counter that goes back by up to 30
+frames is taken as such: only the inputs of the frames played again are forgotten (and the move before them is known
+from the last 32 frames), so a perfect input made before stays visible; the electric played again is decided once
+(a new decision only if the outcome changes) and its effects are not spawned twice. Further back is a new round: the
+history starts again. The log shows the first `ROLLBACK` lines of each side and `rollbacks=` in `STATS` at the end of
+a match. (Before 0.4.4 the history was cleared at each such step: Jin's perfect EWGFs in a match with rounds could not
+be seen.)
 
 **Which actor plays which side.** The player struct holds no pointer to its actor, and Practice keeps a third fighter
 actor alive (`BP_Character_DEK_C`). The fighter class has a reflected property `PlayerNumber`
