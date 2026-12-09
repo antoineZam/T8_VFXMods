@@ -3,7 +3,7 @@ rem Builds build\MishimaSparks.asi with the Visual Studio C++ build tools (2019 
 rem   build.bat        the mod
 rem   build.bat test   also the tests: build\static_scan.exe (the load-time pattern scans on the game exe on disk),
 rem                    build\hook_test.exe (the vtable hook), build\perfect_test.exe (run by tests\check_perfect.py),
-rem                    build\decide_test.exe (the spark decision)
+rem                    build\decide_test.exe (the spark decision), build\settings_test.exe (MishimaSparks.ini)
 setlocal
 cd /d "%~dp0"
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -28,4 +28,6 @@ cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\perfect_test.cpp src\track.cpp
    /Fe:build\perfect_test.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
 cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\decide_test.cpp src\rules.cpp src\track.cpp src\mem.cpp src\log.cpp ^
    /Fe:build\decide_test.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
+cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\settings_test.cpp src\settings.cpp src\rules.cpp src\track.cpp ^
+   src\mem.cpp src\log.cpp /Fe:build\settings_test.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
 echo built the tests in %CD%\build
