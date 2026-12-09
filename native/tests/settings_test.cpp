@@ -76,10 +76,28 @@ int main() {
     Check(s.spark[RuleIndex("heihachi_pewgf")].every == 2, "every 1 becomes 2");
     Check(s.spark[RuleIndex("reina_pewgf")].max == 1 && s.spark[RuleIndex("reina_pewgf")].untilEnd, "max 0 clamped to 1, until_end");
     Check(s.sounds.size() == 1 && s.logMoves, "sound list and log_moves");
-    Check(s.spark[dj].color == settings::kRed && r.find("unknown colour purple") != std::string::npos,
-          "unknown colour ignored and reported");
+    Check(s.spark[dj].color == settings::kRed &&
+              r.find("devil_jin_pewgf_color = purple: unknown colour (blue, red or gold), red kept") != std::string::npos,
+          "unknown colour refused and reported");
+    Check(r.find("jin_pewgf_scale = 9: outside 0.5-3, 3 used") != std::string::npos, "clamping reported");
     Check(&d != &s && d.spark[kz].on, "the previous settings stay valid (a reload publishes a new copy)");
     Check(!settings::ReloadIfChanged(r), "no change: not re-read");
+
+    // A value that cannot be used keeps the one in force (here gold, set above), not the default (blue).
+    Sleep(20);
+    {
+        std::ofstream f(path, std::ios::binary | std::ios::app);
+        f << "reina_pewgk_color = purple\r\nkazuya_pewgf_delay = abc\r\nreina_pewgf_scale = 2.5\r\n";
+    }
+    settings::ReloadIfChanged(r);
+    printf("reload: %s\n", r.c_str());
+    const settings::Settings& t = settings::Current();
+    Check(t.spark[gk].color == settings::kGold && r.find("reina_pewgk_color = purple: unknown colour") != std::string::npos &&
+              r.find("gold kept") != std::string::npos,
+          "unknown colour keeps the colour in force (gold), not the default (blue)");
+    Check(t.spark[kz].delay == 1 && r.find("kazuya_pewgf_delay = abc: not a number, 1 kept") != std::string::npos,
+          "a value that is not a number keeps the value in force");
+    Check(t.spark[RuleIndex("reina_pewgf")].scale == 2.5f, "a valid change next to them still applies");
     DeleteFileW(path.c_str());
     printf("%s\n", g_fails ? "FAILED" : "all ok");
     return g_fails ? 1 : 0;

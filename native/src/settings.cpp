@@ -90,21 +90,37 @@ std::string Trim(const std::string& s) {
     return a == std::string::npos ? "" : s.substr(a, b - a + 1);
 }
 
-int ClampInt(const std::string& v, int lo, int hi, int fallback) {
-    char* end;
-    long x = strtol(v.c_str(), &end, 10);
-    if (end == v.c_str()) return fallback;
-    return x < lo ? lo : x > hi ? hi : static_cast<int>(x);
+std::string Num(double x) {
+    char b[32];
+    snprintf(b, sizeof b, "%g", x);
+    return b;
 }
 
-float ClampFloat(const std::string& v, float lo, float hi, float fallback) {
+// A number key: clamped into [lo, hi]; a value that is not a number keeps `keep` (the value in force). What was
+// changed or refused goes to `notes`.
+double NumberKey(const std::string& key, const std::string& v, double lo, double hi, double keep, bool integer,
+                 std::string& notes) {
     char* end;
-    double x = strtod(v.c_str(), &end);
-    if (end == v.c_str()) return fallback;
-    return static_cast<float>(x < lo ? lo : x > hi ? hi : x);
+    double x = integer ? static_cast<double>(strtol(v.c_str(), &end, 10)) : strtod(v.c_str(), &end);
+    if (end == v.c_str() || !Trim(end).empty()) {
+        notes += " " + key + " = " + v + ": not a number, " + Num(keep) + " kept;";
+        return keep;
+    }
+    if (x < lo || x > hi) {
+        double c = x < lo ? lo : hi;
+        notes += " " + key + " = " + v + ": outside " + Num(lo) + "-" + Num(hi) + ", " + Num(c) + " used;";
+        return c;
+    }
+    return x;
 }
 
-Settings Parse(const std::string& text, std::string& notes) {
+int IntKey(const std::string& key, const std::string& v, int lo, int hi, int keep, std::string& notes) {
+    return static_cast<int>(NumberKey(key, v, lo, hi, keep, true, notes));
+}
+
+// Each key in the file gives its value; a key missing from the file takes its default; a value that cannot be
+// used (unknown colour, not a number) keeps the one in force (`previous`), so a typo while playing changes nothing.
+Settings Parse(const std::string& text, const Settings& previous, std::string& notes) {
     Settings s = Defaults();
     std::map<std::string, std::string> kv;
     std::istringstream in(text);
@@ -125,8 +141,8 @@ Settings Parse(const std::string& text, std::string& notes) {
         return true;
     };
     std::string v;
-    if (get("enabled", v)) s.enabled = ClampInt(v, 0, 1, 1) != 0;
-    if (get("log_moves", v)) s.logMoves = ClampInt(v, 0, 1, 0) != 0;
+    if (get("enabled", v)) s.enabled = IntKey("enabled", v, 0, 1, previous.enabled, notes) != 0;
+    if (get("log_moves", v)) s.logMoves = IntKey("log_moves", v, 0, 1, previous.logMoves, notes) != 0;
     if (get("sound", v)) {
         s.sounds.clear();
         std::istringstream list(v);
@@ -139,26 +155,34 @@ Settings Parse(const std::string& text, std::string& notes) {
     const auto& all = rules::All();
     for (size_t i = 0; i < all.size(); ++i) {
         Spark& sp = s.spark[i];
+        const Spark& was = previous.spark[i];
         std::string k = all[i].key;
-        if (get(k, v)) sp.on = ClampInt(v, 0, 1, 1) != 0;
+        if (get(k, v)) sp.on = IntKey(k, v, 0, 1, was.on, notes) != 0;
         if (get(k + "_color", v)) {
             int found = -1;
             for (int c = 0; c < kColors; ++c)
                 if (_stricmp(v.c_str(), kColorNames[c]) == 0) found = c;
-            if (found >= 0)
+            if (found >= 0) {
                 sp.color = found;
-            else
-                notes += " " + k + "_color: unknown colour " + v + ";";
+            } else {
+                sp.color = was.color;
+                notes += " " + k + "_color = " + v + ": unknown colour (blue, red or gold), " + kColorNames[was.color] +
+                         " kept;";
+            }
         }
-        if (get(k + "_delay", v)) sp.delay = ClampInt(v, 0, 60, sp.delay);
-        if (get(k + "_until_end", v)) sp.untilEnd = ClampInt(v, 0, 1, 0) != 0;
-        if (get(k + "_duration", v)) sp.duration = ClampInt(v, 1, 120, sp.duration);
-        if (get(k + "_scale", v)) sp.scale = ClampFloat(v, 0.5f, 3.0f, sp.scale);
+        if (get(k + "_delay", v)) sp.delay = IntKey(k + "_delay", v, 0, 60, was.delay, notes);
+        if (get(k + "_until_end", v)) sp.untilEnd = IntKey(k + "_until_end", v, 0, 1, was.untilEnd, notes) != 0;
+        if (get(k + "_duration", v)) sp.duration = IntKey(k + "_duration", v, 1, 120, was.duration, notes);
+        if (get(k + "_scale", v))
+            sp.scale = static_cast<float>(NumberKey(k + "_scale", v, 0.5, 3.0, was.scale, false, notes));
         if (get(k + "_every", v)) {
-            sp.every = ClampInt(v, 0, 10, sp.every);
-            if (sp.every == 1) sp.every = 2;
+            sp.every = IntKey(k + "_every", v, 0, 10, was.every, notes);
+            if (sp.every == 1) {
+                sp.every = 2;
+                notes += " " + k + "_every = 1: 2 used (0 = once, or 2 to 10);";
+            }
         }
-        if (get(k + "_max", v)) sp.max = ClampInt(v, 1, 50, sp.max);
+        if (get(k + "_max", v)) sp.max = IntKey(k + "_max", v, 1, 50, was.max, notes);
     }
     return s;
 }
@@ -231,12 +255,12 @@ void Load(const std::wstring& path, std::string& report) {
     }
     if (!ReadText(text)) {
         Publish(Defaults());
-        report += "cannot be read: defaults in force: " + Summary(Current());
+        report += "cannot be read: defaults in force: " + Summary(*g_current.load());
         return;
     }
     LastWrite(g_lastWrite);
-    Publish(Parse(text, notes));
-    report += "read: " + Summary(*g_current.load()) + (notes.empty() ? "" : " | ignored:" + notes);
+    Publish(Parse(text, Defaults(), notes));
+    report += "read: " + Summary(*g_current.load()) + (notes.empty() ? "" : " | NOT AS WRITTEN:" + notes);
 }
 
 bool ReloadIfChanged(std::string& report) {
@@ -246,8 +270,8 @@ bool ReloadIfChanged(std::string& report) {
     std::string text, notes;
     if (!ReadText(text)) return false;  // being written: next time
     g_lastWrite = now;
-    Publish(Parse(text, notes));
-    report = "re-read: " + Summary(*g_current.load()) + (notes.empty() ? "" : " | ignored:" + notes);
+    Publish(Parse(text, *g_current.load(), notes));
+    report = "re-read: " + Summary(*g_current.load()) + (notes.empty() ? "" : " | NOT AS WRITTEN:" + notes);
     return true;
 }
 
