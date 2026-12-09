@@ -104,14 +104,14 @@ switches the effects off for the session (logged), the game goes on.
 **Colours.** A Niagara spark cannot be recoloured in this game: the three sparks expose one user parameter only
 (`User.AttackLineLength`), the blue and the red one share the same material (vertex colour × mask, no colour
 parameter), and the particles' colours are compiled into the emitters' scripts (no rapid-iteration parameters left
-in the cooked game). So a colour is another effect of the game, and some effects of the game do expose colour
-parameters: the stage spark burst `NS_EF_ST18_Spark_Box` (`User.Minimum_Color`, `User.Maximum_Color`) and the game's
-own hit spark `ns_ef_cmnhit00` (`User.PolarisColor`, the way the game colours its hits). The mod sets such parameters on
-each effect it spawns (`NiagaraComponent:SetVariableLinearColor`, also `SetVariableVec4` in case the parameter is typed
-Vector4, `SetVariableFloat` for one number): `purple` and `hit_purple` are those two effects set to purple, and any
-colour can be made the same way. `reina` is Reina's own spark (`NS_EF_Zbr_SparkXAxis`). Black cannot show on a glowing
-(additive) effect. Reina's lightning effects (`NS_EF_Zbr_HandLightning01`, `NS_EF_Zbr_lightnig01`) stay invisible when
-spawned alone (the game drives them itself): they are not used.
+in the cooked game). So a colour is another effect of the game. The game's own hit spark `ns_ef_cmnhit00` exposes a
+colour parameter, `User.PolarisColor` (the way the game colours its hits), and shows well on the fist: the mod sets it
+on each effect it spawns (`NiagaraComponent:SetVariableLinearColor`, also `SetVariableVec4` in case the parameter is
+typed Vector4; `SetVariableFloat` for one number). `purple`, `pink`, `green`, `cyan`, `orange` and `white` are that
+hit spark in those colours, and any colour can be made the same way. Black cannot show on a glowing (additive) effect.
+Tried and dropped (they stay invisible on a fighter): Reina's lightning effects (`NS_EF_Zbr_HandLightning01`,
+`NS_EF_Zbr_lightnig01`, driven by the game itself), the stage spark burst `NS_EF_ST18_Spark_Box` (a stage material that
+fades near the camera), Reina's spark `NS_EF_Zbr_SparkXAxis`.
 
 ## Settings (`MishimaSparks.ini`, applied when saved)
 Written with the defaults at the first start, same keys as `mishima-pewgf`'s `T8Mods.ini`. `<spark>` is
@@ -121,15 +121,15 @@ Written with the defaults at the first start, same keys as `mishima-pewgf`'s `T8
 |---|---|---|
 | `enabled` | `1` | every spark on / off |
 | `<spark>` | `1` | on / off |
-| `<spark>_color` | `blue` (Devil Jin: `red`) | a colour: `blue`, `red`, `gold`, `purple`, `hit_purple`, `reina`, or one added with `effect_<name>` |
+| `<spark>_color` | `blue` (Devil Jin: `red`) | a colour: `blue`, `red`, `gold`, `purple`, `pink`, `green`, `cyan`, `orange`, `white`, or one added with `effect_<name>` |
 | `<spark>_scale` | `1.5` | 0.5 to 3 |
 | `<spark>_delay` | `1` | frames after the electric starts |
 | `<spark>_until_end` / `_duration` | `0` / `15` | until the move ends, or for N frames (1 to 120) |
 | `<spark>_every` | `3` | frames between two effects (0 = once, 2 to 10) |
 | `<spark>_max` | `20` | effects per move, 1 to 50 |
 | `sound` | `Play_SE_Just,Play_SE_Just` | Wwise events played when the first effect appears (empty = none) |
-| `effect_<name>` | `blue`, `red`, `gold`: the sparks of `mishima-pewgf`; `purple`: the stage spark burst; `hit_purple`: the hit spark; `reina`: Reina's spark | the Niagara system of a colour (`/Game/…/NS_X.NS_X`): changes a colour or adds one; loaded by the game if it is not in memory |
-| `effect_<name>.<parameter>` | `purple`: `minimum_color = 0.6, 0.05, 1, 1`, `maximum_color = 0.8, 0.3, 1, 1`; `hit_purple`: `polariscolor = 0.45, 0.05, 0.9, 1` | a user parameter the effect exposes (`User.` is added), set on each spawned effect: `r, g, b[, a]` (0 and up, above 1 glows more) or one number |
+| `effect_<name>` | `blue`, `red`, `gold`: the sparks of `mishima-pewgf`; the others: the hit spark `ns_ef_cmnhit00` | the Niagara system of a colour (`/Game/…/NS_X.NS_X`): changes a colour or adds one; loaded by the game if it is not in memory |
+| `effect_<name>.<parameter>` | `purple.polariscolor = 0.45, 0.05, 0.9, 1`, `pink` `1, 0.2, 0.6`, `green` `0.1, 0.9, 0.2`, `cyan` `0.1, 0.8, 1`, `orange` `1, 0.4, 0.05`, `white` `1, 1, 1` | a user parameter the effect exposes (`User.` is added), set on each spawned effect: `r, g, b[, a]` (0 and up, above 1 glows more) or one number. A colour of one's own: `effect_violet = <the hit spark's path>` + `effect_violet.polariscolor = 0.6, 0, 1` |
 | `log_moves` | `0` | every move change in the log (to compare with `probe.py`) |
 
 ## Files
