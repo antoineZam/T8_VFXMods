@@ -7,7 +7,8 @@ licence), with its own `MishimaSparks.ini` and `MishimaSparks.log`.
 **Status: milestone 4 of 5.** The `.asi` shows the sparks itself: when a spark's electric starts on a perfect input
 (f, n or d, df+button on three frames in a row), or on every electric of a side with no input data (CPU / dummy), it
 attaches the Niagara effect to the fighter's socket, re-spawns it on the spark's timing and plays the sound.
-Settings in `MishimaSparks.ini`, applied when the file is saved. T8Mods can stay installed during the tests (its
+Settings in `MishimaSparks.ini`, applied when the file is saved; a value that cannot be used (unknown colour, not a
+number) keeps the one in force and the log says why (`NOT AS WRITTEN: …`). T8Mods can stay installed during the tests (its
 sparks are switched off in its `T8Mods.ini` to see ours alone); milestone 5 removes it.
 
 | Milestone | What | State |
@@ -92,10 +93,19 @@ effect as soon as the new fighter ticks (an actor takes a side when the one hold
 `GUObjectArray` by their `Outer` and class), the one for which `SceneComponent:DoesSocketExist(R_Hand / L_Foot)` is
 true. Each effect is `NiagaraFunctionLibrary:SpawnSystemAttached(system, that mesh, socket, offset 0, keep relative
 offset, auto destroy)` then `SetRelativeScale3D(scale)`, called through `ProcessEvent` on the game thread with the
-parameter offsets read from reflection. The socket names are found in the name pool; the three effects are looked up
-by path and kept loaded (`AddToRoot`). The sound goes through the exe's Wwise export `AK::SoundEngine::PostEvent` on
-the fighter's `AkComponent` (its playing id is logged), else `AkGameplayStatics:PostEventByName` on the actor. A call
-that faults switches the effects off for the session (logged), the game goes on.
+parameter offsets read from reflection. The socket names are found in the name pool; the colours' effects are looked
+up by path and kept loaded (`AddToRoot`); one that is not in memory is loaded by the game on its thread
+(`KismetSystemLibrary:MakeSoftObjectPath` → `Conv_SoftObjPathToSoftObjRef` → `LoadAsset_Blocking`, one per frame,
+only for the colours a spark that is on uses). The sound goes through the exe's Wwise export
+`AK::SoundEngine::PostEvent` on the fighter's `AkComponent` (its playing id is logged), else
+`AkGameplayStatics:PostEventByName` on the actor (the fighters have no `AkComponent` in this build). A call that faults
+switches the effects off for the session (logged), the game goes on.
+
+**Colours.** A Niagara spark cannot be recoloured in this game: the three sparks expose one user parameter only
+(`User.AttackLineLength`), the blue and the red one share the same material (vertex colour × mask, no colour
+parameter), and the particles' colours are compiled into the emitters' scripts (no rapid-iteration parameters left
+in the cooked game). So a colour is another effect of the game: `purple` and `black` are Reina's own lightning effects
+(`NS_EF_Zbr_HandLightning01`, `NS_EF_Zbr_lightnig01`), and any effect can be added in the ini.
 
 ## Settings (`MishimaSparks.ini`, applied when saved)
 Written with the defaults at the first start, same keys as `mishima-pewgf`'s `T8Mods.ini`. `<spark>` is
@@ -105,14 +115,14 @@ Written with the defaults at the first start, same keys as `mishima-pewgf`'s `T8
 |---|---|---|
 | `enabled` | `1` | every spark on / off |
 | `<spark>` | `1` | on / off |
-| `<spark>_color` | `blue` (Devil Jin: `red`) | `blue`, `red` or `gold` |
+| `<spark>_color` | `blue` (Devil Jin: `red`) | a colour: `blue`, `red`, `gold`, `purple`, `black`, or one added with `effect_<name>` |
 | `<spark>_scale` | `1.5` | 0.5 to 3 |
 | `<spark>_delay` | `1` | frames after the electric starts |
 | `<spark>_until_end` / `_duration` | `0` / `15` | until the move ends, or for N frames (1 to 120) |
 | `<spark>_every` | `3` | frames between two effects (0 = once, 2 to 10) |
 | `<spark>_max` | `20` | effects per move, 1 to 50 |
 | `sound` | `Play_SE_Just,Play_SE_Just` | Wwise events played when the first effect appears (empty = none) |
-| `effect_blue` / `_red` / `_gold` | the Niagara systems of `mishima-pewgf` | |
+| `effect_<name>` | `blue`, `red`, `gold`: the sparks of `mishima-pewgf`; `purple`, `black`: Reina's lightning | the Niagara system of a colour (`/Game/…/NS_X.NS_X`): changes a colour or adds one; loaded by the game if it is not in memory |
 | `log_moves` | `0` | every move change in the log (to compare with `probe.py`) |
 
 ## Files
