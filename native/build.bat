@@ -21,6 +21,8 @@ if /i not "%~1"=="test" exit /b 0
 if not exist build\test mkdir build\test
 cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\static_scan.cpp src\mem.cpp src\ue.cpp src\game.cpp ^
    /Fe:build\static_scan.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
+cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\hook_test.cpp src\hook.cpp src\mem.cpp ^
+   /Fe:build\hook_test.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
 cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\perfect_test.cpp src\track.cpp src\mem.cpp src\log.cpp ^
    /Fe:build\perfect_test.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
 echo built the tests in %CD%\build
