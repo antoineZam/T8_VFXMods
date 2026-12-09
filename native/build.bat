@@ -34,4 +34,6 @@ cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\settings_test.cpp src\settings
 cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\schedule_test.cpp src\effects.cpp src\fighters.cpp src\ue.cpp ^
    src\settings.cpp src\rules.cpp src\track.cpp src\mem.cpp src\log.cpp ^
    /Fe:build\schedule_test.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
+cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\rollback_test.cpp src\track.cpp src\mem.cpp src\log.cpp ^
+   /Fe:build\rollback_test.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
 echo built the tests in %CD%\build

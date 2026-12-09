@@ -14,6 +14,15 @@ void History::Push(uint32_t word) {
     if (n < 16) ++n;
 }
 
+void History::DropNewest(int k) {
+    if (k >= n) {
+        n = 0;
+        return;
+    }
+    memmove(w, w + k, (16 - k) * sizeof *w);
+    n -= k;
+}
+
 uint32_t PerfectInput(const History& h, uint32_t button) {
     for (int i = 0; i < 6 && i + 2 < h.n; ++i) {
         uint32_t cur = h.w[i];
@@ -52,8 +61,9 @@ void Tracker::ResetSide(Side& s, uintptr_t player) {
     s.frame = s.move = 0;
     s.seen = false;
     s.hist.Clear();
-    s.frames = s.skips = s.moves = 0;
-    s.firstFrame = s.lastFrame = s.maxGap = 0;
+    s.frames = s.skips = s.moves = s.rollbacks = 0;
+    s.firstFrame = s.lastFrame = s.maxGap = s.maxRollback = 0;
+    memset(s.frameAt, 0, sizeof s.frameAt);
 }
 
 bool Tracker::Sample(const uintptr_t players[2], const game::Offsets& o) {
@@ -67,7 +77,23 @@ bool Tracker::Sample(const uintptr_t players[2], const game::Offsets& o) {
         uint32_t frame, move, input;
         if (!Rd(p + o.frame, frame) || !Rd(p + o.move, move) || !Rd(p + o.input, input) || frame == 0) continue;
         if (s.seen && frame == s.frame) continue;
-        if (s.seen && frame < s.frame) ResetSide(s, p);  // frame counter went back: a new round or match
+        if (s.seen && frame < s.frame) {
+            uint32_t back = s.frame - frame;
+            if (back <= kMaxRollback) {
+                // Rollback: the game plays frames `frame`.. again. Forget only those inputs, keep the older ones.
+                s.hist.DropNewest(static_cast<int>(back) + 1);
+                ++s.rollbacks;
+                if (back > s.maxRollback) s.maxRollback = back;
+                if (s.rollbacks <= 5)
+                    Log("ROLLBACK P%d frame %u -> %u: the game plays %u frame(s) again (inputs kept before them)",
+                        side + 1, s.frame, frame, back + 1);
+                s.frame = frame - 1;  // this frame then counts as the next one
+                uint32_t prev = (frame - 1) % 32;
+                if (s.frameAt[prev] == frame - 1) s.move = s.moveAt[prev];  // the move before the frames played again
+            } else {
+                ResetSide(s, p);  // far back: a new round or match
+            }
+        }
         uint32_t gap = s.seen ? frame - s.frame : 1;
         if (gap > 1) {
             ++s.skips;
@@ -81,6 +107,8 @@ bool Tracker::Sample(const uintptr_t players[2], const game::Offsets& o) {
         uint32_t from = s.move;
         s.frame = frame;
         s.move = move;
+        s.moveAt[frame % 32] = move;
+        s.frameAt[frame % 32] = frame;
         s.seen = true;
         any = true;
         if (changed) {
@@ -108,10 +136,12 @@ void Tracker::LogStatsAndReset() {
         if (frames) {
             uint32_t first = s.firstFrame, last = s.lastFrame;
             uint64_t span = last >= first ? uint64_t(last) - first + 1 : 0;
-            Log("STATS %s P%d frames_seen=%llu of %llu (%.2f%%) frame %u..%u, gaps=%llu max_gap=%u, move_changes=%llu", tag_,
-                side + 1, static_cast<unsigned long long>(frames), static_cast<unsigned long long>(span),
+            Log("STATS %s P%d frames_seen=%llu of %llu (%.2f%%) frame %u..%u, gaps=%llu max_gap=%u, move_changes=%llu, "
+                "rollbacks=%llu max_rollback=%u",
+                tag_, side + 1, static_cast<unsigned long long>(frames), static_cast<unsigned long long>(span),
                 span ? 100.0 * frames / span : 0.0, first, last, static_cast<unsigned long long>(s.skips.load()),
-                s.maxGap.load(), static_cast<unsigned long long>(s.moves.load()));
+                s.maxGap.load(), static_cast<unsigned long long>(s.moves.load()),
+                static_cast<unsigned long long>(s.rollbacks.load()), s.maxRollback.load());
         } else {
             Log("STATS %s P%d no frame seen", tag_, side + 1);
         }

@@ -17,6 +17,7 @@ struct History {
     uint32_t w[16] = {};
     int n = 0;
     void Push(uint32_t word);
+    void DropNewest(int k);  // forgets the k newest words (frames the game plays again after a rollback)
     void Clear() { n = 0; }
 };
 
@@ -33,6 +34,10 @@ using MoveFn = void (*)(int side, uint32_t frame, uint32_t from, uint32_t to, co
 using FrameFn = void (*)(int side, uint32_t frame, uint32_t move);
 
 // Reads both players once per game frame. Used by one thread only (the game thread); stats are atomic.
+// A frame counter that goes back by up to kMaxRollback frames is a rollback (the game plays those frames again, as
+// in matches with rounds): only the inputs of the frames played again are forgotten. Further back: a new round or
+// match, the history starts again.
+constexpr uint32_t kMaxRollback = 30;
 class Tracker {
    public:
     explicit Tracker(const char* tag, MoveFn onMove = nullptr, FrameFn onFrame = nullptr)
@@ -52,8 +57,9 @@ class Tracker {
         uint32_t frame = 0, move = 0;
         bool seen = false;
         History hist;
-        std::atomic<uint64_t> frames{0}, skips{0}, moves{0};
-        std::atomic<uint32_t> firstFrame{0}, lastFrame{0}, maxGap{0};
+        uint32_t moveAt[32] = {}, frameAt[32] = {};  // the move of each recent frame (index frame % 32)
+        std::atomic<uint64_t> frames{0}, skips{0}, moves{0}, rollbacks{0};
+        std::atomic<uint32_t> firstFrame{0}, lastFrame{0}, maxGap{0}, maxRollback{0};
     };
     void ResetSide(Side& s, uintptr_t player);
     const char* tag_;
