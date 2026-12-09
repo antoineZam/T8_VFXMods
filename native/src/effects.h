@@ -15,6 +15,8 @@ bool Init(std::string& report);
 void ResolveSystems();
 // Game thread, once per frame: loads one queued effect (LoadAsset_Blocking), keeps it loaded.
 void GameTick();
+// Watch thread: true once after GameTick loaded an effect (ResolveSystems then finds its parameters' names).
+bool TakeResolveRequest();
 
 // Game thread: a spark was decided for `rule` when `side`'s move `move` started on `frame`.
 void OnSpark(int side, int rule, uint32_t frame, uint32_t move);

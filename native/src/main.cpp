@@ -179,6 +179,7 @@ void WatchMatches() {
             if (!first) effects::ResolveSystems();
         }
         fighters::ScanComponents();
+        if (effects::TakeResolveRequest()) effects::ResolveSystems();
         uintptr_t players[2] = {};
         bool now = game::Players(g_rootStorage, g_off, players);
         bool running = now && RdOr<uint32_t>(players[0] + g_off.frame, 0) != 0;

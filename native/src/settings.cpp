@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -23,15 +24,30 @@ int Settings::ColorIndex(const std::string& name) const {
 
 namespace {
 
-// blue / red / gold: the sparks of mishima-pewgf. purple / black: Reina's own lightning effects (the game has no
-// way to recolour a Niagara spark: see the Obsidian note on spark colours).
-const Color kBuiltIn[kBuiltInColors] = {
-    {"blue", "/Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22.ns_ef_cmnSpecialShot22"},
-    {"red", "/Game/Effect/PolarisKGRwork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22_Red.ns_ef_cmnSpecialShot22_Red"},
-    {"gold", "/Game/Effect/PolarisV108Work/Common/NiagaraSystem/NS_EF_SpecialParticle03.NS_EF_SpecialParticle03"},
-    {"purple", "/Game/Effect/Polariswork/Character/zbr/NiagaraSystem/NS_EF_Zbr_HandLightning01.NS_EF_Zbr_HandLightning01"},
-    {"black", "/Game/Effect/Polariswork/Character/zbr/NiagaraSystem/NS_EF_Zbr_lightnig01.NS_EF_Zbr_lightnig01"},
-};
+ColorParam Rgb(const char* name, float r, float g, float b) {
+    ColorParam p;
+    p.name = name;
+    p.count = 4;
+    p.value[0] = r, p.value[1] = g, p.value[2] = b, p.value[3] = 1;
+    return p;
+}
+
+// blue / red / gold: the sparks of mishima-pewgf (the sparks themselves cannot be recoloured: see the Obsidian note on
+// spark colours). purple / hit_purple: effects of the game that expose colour parameters, set here to purple (any
+// colour works on them: effect_<name>.<parameter> = r, g, b). reina: Reina's own spark.
+const std::vector<Color>& BuiltIn() {
+    static const std::vector<Color> kColors = {
+        {"blue", "/Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22.ns_ef_cmnSpecialShot22", {}},
+        {"red", "/Game/Effect/PolarisKGRwork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22_Red.ns_ef_cmnSpecialShot22_Red", {}},
+        {"gold", "/Game/Effect/PolarisV108Work/Common/NiagaraSystem/NS_EF_SpecialParticle03.NS_EF_SpecialParticle03", {}},
+        {"purple", "/Game/Effect/PolarisST18work/Stage/NiagaraSystem/Fire/NS_EF_ST18_Spark_Box.NS_EF_ST18_Spark_Box",
+         {Rgb("User.Minimum_Color", 0.6f, 0.05f, 1.0f), Rgb("User.Maximum_Color", 0.8f, 0.3f, 1.0f)}},
+        {"hit_purple", "/Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnhit00.ns_ef_cmnhit00",
+         {Rgb("User.PolarisColor", 0.45f, 0.05f, 0.9f)}},
+        {"reina", "/Game/Effect/Polariswork/Character/zbr/NiagaraSystem/NS_EF_Zbr_SparkXAxis.NS_EF_Zbr_SparkXAxis", {}},
+    };
+    return kColors;
+}
 const char* const kDefaultSound = "Play_SE_Just,Play_SE_Just";
 
 bool ValidColorName(const std::string& n) {
@@ -40,6 +56,8 @@ bool ValidColorName(const std::string& n) {
         if (!(islower(static_cast<unsigned char>(c)) || isdigit(static_cast<unsigned char>(c)) || c == '_')) return false;
     return true;
 }
+
+std::string Num(double x);
 
 std::atomic<const Settings*> g_current{nullptr};
 std::mutex g_mu;  // Load / ReloadIfChanged
@@ -54,7 +72,7 @@ Settings Defaults() {
         if (std::string(r.key) == "devil_jin_pewgf") sp.color = kRed;  // like his own spark
         s.spark.push_back(sp);
     }
-    s.colors.assign(kBuiltIn, kBuiltIn + kBuiltInColors);
+    s.colors = BuiltIn();
     s.sounds = {"Play_SE_Just", "Play_SE_Just"};
     return s;
 }
@@ -95,11 +113,23 @@ std::string DefaultText(const Settings& d) {
       << kDefaultSound
       << "\n\n"
          "; ---------------- COLOURS ----------------\n"
-         "; Each colour is a Niagara effect of the game (a spark cannot be recoloured: only other effects can be used).\n"
-         "; blue / red / gold = the sparks of mishima-pewgf; purple / black = Reina's own lightning effects.\n"
-         "; Add your own: effect_<name> = <effect path>, then <spark>_color = <name>. An effect that is not in memory\n"
-         "; is loaded by the game at the start of the next match (or when this file is saved), then kept loaded.\n";
-    for (const Color& c : d.colors) o << "effect_" << c.name << " = " << c.path << "\n";
+         "; Each colour is a Niagara effect of the game. blue / red / gold = the sparks of mishima-pewgf (they cannot be\n"
+         "; recoloured). purple = a spark burst of the game, hit_purple = the game's hit spark: both expose colour\n"
+         "; parameters, set here to purple (change the numbers for any colour: red, green, blue, from 0; above 1 glows\n"
+         "; more; black cannot show on a glowing effect). reina = Reina's own spark.\n"
+         "; Add your own: effect_<name> = <effect path>, then <spark>_color = <name>; effect_<name>.<parameter> = r, g, b\n"
+         "; (or one number) sets a parameter the effect exposes. An effect that is not in memory is loaded by the game at\n"
+         "; the start of the next match (or when this file is saved), then kept loaded.\n";
+    for (const Color& c : d.colors) {
+        o << "effect_" << c.name << " = " << c.path << "\n";
+        for (const ColorParam& p : c.params) {
+            std::string pn = p.name.rfind("User.", 0) == 0 ? p.name.substr(5) : p.name;
+            for (char& ch : pn) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+            o << "effect_" << c.name << "." << pn << " =";
+            for (int i = 0; i < p.count; ++i) o << (i ? ", " : " ") << Num(p.value[i]);
+            o << "\n";
+        }
+    }
     o << "\n; 1 = every move change in MishimaSparks.log (to compare with mishima-pewgf/probe.py)\n"
          "log_moves = 0\n";
     return o.str();
@@ -174,16 +204,57 @@ Settings Parse(const std::string& text, const Settings& previous, std::string& n
     for (const auto& [key, value] : kv) {
         if (key.rfind("effect_", 0) != 0) continue;
         std::string n = key.substr(7);
+        if (n.find('.') != std::string::npos) continue;  // a parameter: below, once every colour is known
         if (!ValidColorName(n) || value.empty() || value[0] != '/') {
             notes += " " + key + " = " + value + ": a colour needs a name of lowercase letters, digits, _ and an effect "
                      "path starting with /Game/, ignored;";
             continue;
         }
         int idx = s.ColorIndex(n);
-        if (idx >= 0)
+        if (idx < 0) {
+            s.colors.push_back({n, value, {}});
+        } else if (_stricmp(s.colors[idx].path.c_str(), value.c_str()) != 0) {
             s.colors[idx].path = value;
-        else
-            s.colors.push_back({n, value});
+            s.colors[idx].params.clear();  // the built-in parameters belong to the built-in effect
+        }
+    }
+    // effect_<name>.<parameter> = r, g, b[, a] (a colour) or one number (a float): set on each spawned effect.
+    for (const auto& [key, value] : kv) {
+        size_t dot = key.find('.');
+        if (key.rfind("effect_", 0) != 0 || dot == std::string::npos) continue;
+        std::string cn = key.substr(7, dot - 7), pn = Trim(key.substr(dot + 1));
+        int idx = s.ColorIndex(cn);
+        std::vector<float> nums;
+        std::string list = value;
+        for (char& ch : list)
+            if (ch == ',') ch = ' ';
+        std::istringstream in2(list);
+        std::string tok;
+        bool bad = false;
+        while (in2 >> tok) {
+            char* end;
+            double x = strtod(tok.c_str(), &end);
+            if (*end) bad = true;
+            nums.push_back(static_cast<float>(x));
+        }
+        if (idx < 0 || pn.empty() || bad || !(nums.size() == 1 || nums.size() == 3 || nums.size() == 4)) {
+            notes += " " + key + " = " + value + (idx < 0 ? ": no such colour" : ": needs 1 number, or r, g, b[, a]") +
+                     ", ignored;";
+            continue;
+        }
+        ColorParam p;
+        p.name = pn.rfind("user.", 0) == 0 ? "User." + pn.substr(5) : "User." + pn;
+        p.count = nums.size() == 1 ? 1 : 4;
+        for (size_t i = 0; i < nums.size(); ++i) p.value[i] = nums[i];
+        auto& params = s.colors[idx].params;
+        bool replaced = false;
+        for (ColorParam& q : params)
+            if (_stricmp(q.name.c_str(), p.name.c_str()) == 0) {  // keeps the effect's own spelling of the name
+                q.count = p.count;
+                std::copy(p.value, p.value + 4, q.value);
+                replaced = true;
+            }
+        if (!replaced) params.push_back(p);
     }
     std::string names;
     for (const Color& c : s.colors) names += (names.empty() ? "" : ", ") + c.name;

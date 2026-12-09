@@ -57,13 +57,20 @@ int main() {
     Check(k.on && k.scale == 1.5f && k.delay == 1 && !k.untilEnd && k.duration == 15 && k.every == 3 && k.max == 20,
           "Kazuya: 1.5, delay 1, 15 frames, every 3, max 20 (as mishima-pewgf)");
     Check(d.sounds.size() == 2 && d.sounds[0] == "Play_SE_Just", "sound Play_SE_Just twice");
+    const settings::Color& purple = d.colors[settings::kPurple];
+    const settings::Color& hit = d.colors[settings::kHitPurple];
     Check(d.colors.size() == settings::kBuiltInColors &&
               d.colors[settings::kGold].path.find("NS_EF_SpecialParticle03") != std::string::npos &&
-              d.colors[settings::kPurple].name == "purple" &&
-              d.colors[settings::kPurple].path.find("NS_EF_Zbr_HandLightning01") != std::string::npos &&
-              d.colors[settings::kBlack].path.find("NS_EF_Zbr_lightnig01") != std::string::npos,
-          "built-in colours: blue, red, gold, purple (Reina's hand lightning), black (her black lightning)");
-    Check(text.find("effect_purple = /Game/") != std::string::npos, "the ini lists every colour's effect");
+              purple.name == "purple" && purple.path.find("NS_EF_ST18_Spark_Box") != std::string::npos &&
+              purple.params.size() == 2 && purple.params[0].name == "User.Minimum_Color" && purple.params[0].count == 4 &&
+              hit.name == "hit_purple" && hit.path.find("ns_ef_cmnhit00") != std::string::npos &&
+              hit.params.size() == 1 && hit.params[0].name == "User.PolarisColor" &&
+              d.colors[settings::kReina].path.find("NS_EF_Zbr_SparkXAxis") != std::string::npos,
+          "built-in colours: blue, red, gold, purple (spark burst, colour parameters), hit_purple (hit spark), reina");
+    Check(text.find("effect_purple = /Game/") != std::string::npos &&
+              text.find("effect_purple.minimum_color = 0.6, 0.05, 1, 1") != std::string::npos &&
+              text.find("effect_hit_purple.polariscolor = 0.45, 0.05, 0.9, 1") != std::string::npos,
+          "the ini lists every colour's effect and parameters");
 
     Sleep(20);  // a later write time
     {
@@ -83,7 +90,7 @@ int main() {
     Check(s.spark[RuleIndex("reina_pewgf")].max == 1 && s.spark[RuleIndex("reina_pewgf")].untilEnd, "max 0 clamped to 1, until_end");
     Check(s.sounds.size() == 1 && s.logMoves, "sound list and log_moves");
     Check(s.spark[dj].color == settings::kRed &&
-              r.find("devil_jin_pewgf_color = pink: unknown colour (blue, red, gold, purple, black), red kept") !=
+              r.find("devil_jin_pewgf_color = pink: unknown colour (blue, red, gold, purple, hit_purple, reina), red kept") !=
                   std::string::npos,
           "unknown colour refused and reported with the colours there are");
     Check(r.find("jin_pewgf_scale = 9: outside 0.5-3, 3 used") != std::string::npos, "clamping reported");
@@ -106,27 +113,47 @@ int main() {
           "a value that is not a number keeps the value in force");
     Check(t.spark[RuleIndex("reina_pewgf")].scale == 2.5f, "a valid change next to them still applies");
 
-    // Built-in purple / black, and colours of one's own: effect_<name> = <path>.
+    // Built-in colours, colours of one's own (effect_<name> = <path>) and their parameters (effect_<name>.<parameter>).
     Sleep(20);
     {
         std::ofstream f(path, std::ios::binary | std::ios::app);
-        f << "reina_pewgk_color = purple\r\nkazuya_pewgf_color = Black\r\n"
-             "effect_violet = /Game/Effect/Polariswork/Character/zbr/NiagaraSystem/NS_EF_Zbr_Thunder02.NS_EF_Zbr_Thunder02\r\n"
-             "jin_pewgf_color = violet\r\neffect_blue = /Game/Custom/NS_Blue.NS_Blue\r\n"
-             "effect_Bad Name = /Game/X.X\r\neffect_nopath = here\r\n";
+        f << "reina_pewgk_color = purple\r\nkazuya_pewgf_color = Hit_Purple\r\n"
+             "effect_green = /Game/Effect/PolarisST18work/Stage/NiagaraSystem/Fire/NS_EF_ST18_Spark_Box.NS_EF_ST18_Spark_Box\r\n"
+             "effect_green.minimum_color = 0, 1, 0.2\r\neffect_green.Maximum_Color = 0.2 1 0.4 0.5\r\n"
+             "effect_green.add color mult = 300\r\njin_pewgf_color = green\r\n"
+             "effect_purple.maximum_color = 1, 0, 1\r\n"
+             "effect_blue = /Game/Custom/NS_Blue.NS_Blue\r\neffect_red = /Game/Custom/NS_Red.NS_Red\r\n"
+             "effect_hit_purple = /Game/Custom/NS_Hit.NS_Hit\r\n"
+             "effect_Bad Name = /Game/X.X\r\neffect_nopath = here\r\neffect_nosuch.color = 1, 0, 0\r\n"
+             "effect_green.badvalue = 1, 2\r\n";
     }
     settings::ReloadIfChanged(r);
     printf("reload: %s\n", r.c_str());
     const settings::Settings& u = settings::Current();
-    int violet = u.ColorIndex("violet");
-    Check(u.spark[gk].color == settings::kPurple && u.spark[kz].color == settings::kBlack, "purple and black (any case)");
-    Check(violet == settings::kBuiltInColors && u.spark[RuleIndex("jin_pewgf")].color == violet &&
-              u.colors[violet].path.find("NS_EF_Zbr_Thunder02") != std::string::npos,
-          "effect_violet adds the colour violet, usable at once");
-    Check(u.colors[settings::kBlue].path == "/Game/Custom/NS_Blue.NS_Blue", "effect_blue changes the blue effect");
+    int green = u.ColorIndex("green");
+    Check(u.spark[gk].color == settings::kPurple && u.spark[kz].color == settings::kHitPurple, "built-in colours (any case)");
+    Check(green == settings::kBuiltInColors && u.spark[RuleIndex("jin_pewgf")].color == green &&
+              u.colors[green].path.find("NS_EF_ST18_Spark_Box") != std::string::npos,
+          "effect_green adds the colour green, usable at once");
+    const auto& gp = u.colors[green].params;
+    Check(gp.size() == 3 && gp[0].name == "User.add color mult" && gp[0].count == 1 && gp[0].value[0] == 300 &&
+              gp[1].name == "User.maximum_color" && gp[1].count == 4 && gp[1].value[3] == 0.5f &&
+              gp[2].name == "User.minimum_color" && gp[2].value[1] == 1 && gp[2].value[3] == 1,
+          "parameters: one number = a float, r, g, b = a colour with alpha 1, r g b a, User. added");
+    const auto& pp = u.colors[settings::kPurple].params;
+    Check(pp.size() == 2 && pp[1].value[0] == 1 && pp[1].value[1] == 0 && pp[0].value[0] == 0.6f,
+          "a parameter line changes one built-in parameter, the others stay");
+    Check(u.colors[settings::kBlue].path == "/Game/Custom/NS_Blue.NS_Blue" &&
+              u.colors[settings::kHitPurple].path == "/Game/Custom/NS_Hit.NS_Hit" &&
+              u.colors[settings::kHitPurple].params.size() == 1,
+          "effect_<built-in> = another path changes its effect; the ini's own parameter lines still apply");
     Check(u.ColorIndex("nopath") < 0 && r.find("effect_nopath = here: a colour needs") != std::string::npos,
           "a colour without an effect path is refused and reported");
-    Check(r.find("colours blue, red, gold, purple, black, violet") != std::string::npos, "the log lists the colours");
+    Check(r.find("effect_nosuch.color = 1, 0, 0: no such colour") != std::string::npos &&
+              r.find("effect_green.badvalue = 1, 2: needs 1 number, or r, g, b[, a]") != std::string::npos,
+          "bad parameter lines are refused and reported");
+    Check(r.find("colours blue, red, gold, purple, hit_purple, reina, green") != std::string::npos,
+          "the log lists the colours");
     DeleteFileW(path.c_str());
     printf("%s\n", g_fails ? "FAILED" : "all ok");
     return g_fails ? 1 : 0;

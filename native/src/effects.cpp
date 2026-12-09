@@ -42,9 +42,15 @@ uintptr_t g_kslCdo, g_makePath, g_toSoftRef, g_loadAsset, g_niagaraSystemClass;
 int o_mpString, o_mpRet, o_csPath, o_csRet, o_laAsset, o_laRet;
 std::atomic<bool> g_canLoad{false};
 
-// The colours' Niagara systems by path (watch thread finds, game thread loads and reads).
+// The colour parameters: NiagaraComponent's SetVariableLinearColor / SetVariableFloat, and each parameter's FName.
+uintptr_t g_setColor, g_setFloat, g_setVec4;
+int o_scName, o_scValue, o_sfName, o_sfValue, o_svName, o_svValue;
+std::atomic<bool> g_resolveWanted{false};
+
+// The colours' Niagara systems by path (watch thread finds, game thread loads and reads), the parameters' names.
 std::mutex g_sysMu;
 std::map<std::string, uintptr_t> g_systems;
+std::map<std::string, ue::FName> g_paramNames;  // only the names found in the pool
 std::deque<std::string> g_toLoad;   // paths the game thread loads, one per frame
 std::set<std::string> g_loadFailed; // not tried again until the path changes in the ini
 
@@ -164,9 +170,39 @@ uintptr_t Spawn(int side, int rule, const settings::Settings& s, const settings:
         memcpy(q + o_scale, v, sizeof v);
         CallGame(comp, g_setScale, q, "SetRelativeScale3D");
     }
+    int set = 0;
+    std::string missing;
+    for (const settings::ColorParam& cp : color.params) {
+        ue::FName fname;
+        bool known;
+        {
+            std::lock_guard<std::mutex> lock(g_sysMu);
+            auto it = g_paramNames.find(cp.name);
+            known = it != g_paramNames.end();
+            if (known) fname = it->second;
+        }
+        uintptr_t fn = cp.count == 1 ? g_setFloat : g_setColor;
+        if (!known || !fn) {
+            missing += " " + cp.name;
+            continue;
+        }
+        alignas(16) uint8_t q[kParms] = {};
+        memcpy(q + (cp.count == 1 ? o_sfName : o_scName), &fname, sizeof fname);
+        memcpy(q + (cp.count == 1 ? o_sfValue : o_scValue), cp.value, cp.count == 1 ? 4 : 16);
+        if (CallGame(comp, fn, q, cp.count == 1 ? "SetVariableFloat" : "SetVariableLinearColor")) ++set;
+        if (cp.count == 4 && g_setVec4) {  // the same values for a parameter typed Vector4 rather than Color
+            alignas(16) uint8_t w[kParms] = {};
+            double v[4] = {cp.value[0], cp.value[1], cp.value[2], cp.value[3]};
+            memcpy(w + o_svName, &fname, sizeof fname);
+            memcpy(w + o_svValue, v, sizeof v);
+            CallGame(comp, g_setVec4, w, "SetVariableVec4");
+        }
+    }
     ++g_effects;
-    Log("SPARK_EFFECT %s P%d component=%#llx socket=%s color=%s scale=%g at +%u", r.key, side + 1,
-        static_cast<unsigned long long>(comp), r.socket, color.name.c_str(), sp.scale, at);
+    Log("SPARK_EFFECT %s P%d component=%#llx socket=%s color=%s scale=%g at +%u%s%s", r.key, side + 1,
+        static_cast<unsigned long long>(comp), r.socket, color.name.c_str(), sp.scale, at,
+        color.params.empty() ? "" : (" params set " + std::to_string(set) + "/" + std::to_string(color.params.size())).c_str(),
+        missing.empty() ? "" : (", not set (name not in the game's name pool):" + missing).c_str());
     return comp;
 }
 
@@ -236,6 +272,9 @@ bool Init(std::string& report) {
         "/Script/Engine.KismetSystemLibrary:LoadAsset_Blocking",
         "/Script/Engine.Default__KismetSystemLibrary",
         "/Script/Niagara.NiagaraSystem",
+        "/Script/Niagara.NiagaraComponent:SetVariableLinearColor",
+        "/Script/Niagara.NiagaraComponent:SetVariableFloat",
+        "/Script/Niagara.NiagaraComponent:SetVariableVec4",
     });
     g_spawn = f[0];
     g_socketExists = f[1];
@@ -248,6 +287,9 @@ bool Init(std::string& report) {
     g_loadAsset = f[8];
     g_kslCdo = f[9];
     g_niagaraSystemClass = f[10];
+    g_setColor = f[11];
+    g_setFloat = f[12];
+    g_setVec4 = f[13];
     if (!ue::E.fieldName) {
         report = "the FField layout is not known yet (parameters cannot be read)";
         return false;
@@ -283,6 +325,18 @@ bool Init(std::string& report) {
                   o_mpRet >= 0 && o_csPath >= 0 && o_laAsset >= 0 && pathSize > 0 && pathSize <= 0x40 && refSize > 0 &&
                   refSize <= 0x60 && o_mpRet + pathSize <= kParms && o_csRet + refSize <= kParms && o_laRet + 8 <= kParms;
     g_canLoad = loadOk;
+    o_scName = ue::ParamOffset(g_setColor, "InVariableName");
+    o_scValue = ue::ParamOffset(g_setColor, "InValue");
+    o_sfName = ue::ParamOffset(g_setFloat, "InVariableName");
+    o_sfValue = ue::ParamOffset(g_setFloat, "InValue");
+    if (o_scName < 0 || o_scValue < 0 || o_scValue + 16 > kParms) g_setColor = 0;
+    if (o_sfName < 0 || o_sfValue < 0 || o_sfValue + 4 > kParms) g_setFloat = 0;
+    o_svName = ue::ParamOffset(g_setVec4, "InVariableName");
+    o_svValue = ue::ParamOffset(g_setVec4, "InValue");
+    int vecSize = 0;
+    for (const ue::Param& p : ue::Params(g_setVec4))
+        if (p.name == "InValue") vecSize = p.size;
+    if (o_svName < 0 || o_svValue < 0 || vecSize != 32 || o_svValue + 32 > kParms) g_setVec4 = 0;  // FVector4: 4 doubles
 
     std::string sockets;
     const auto& all = rules::All();
@@ -297,10 +351,10 @@ bool Init(std::string& report) {
     char b[400];
     snprintf(b, sizeof b,
              "SpawnSystemAttached %s, DoesSocketExist %s, SetRelativeScale3D %s, PostEventByName %s, Wwise PostEvent "
-             "export %s, effect loading %s; socket names:%s",
+             "export %s, effect loading %s, colour parameters %s; socket names:%s",
              spawnOk ? "ok" : "MISSING", socketOk ? "ok" : "MISSING", scaleOk ? "ok" : "missing (scale 1)",
              pbnOk ? "ok" : "missing", g_postEvent ? "ok" : "missing", loadOk ? "ok" : "missing (in-memory effects only)",
-             sockets.c_str());
+             g_setColor && g_setFloat ? "ok" : "MISSING", sockets.c_str());
     report = b;
     bool ok = spawnOk && socketOk;
     g_ready = ok;
@@ -315,6 +369,23 @@ void ResolveSystems() {
     std::vector<bool> used(paths.size(), false);  // only the colours a spark that is on uses get loaded
     for (const settings::Spark& sp : s.spark)
         if (s.enabled && sp.on) used[sp.color] = true;
+    // The colour parameters' names: in the name pool once their effect is in memory (read here, slow, not on the game
+    // thread; asked again after a load).
+    std::vector<std::string> wanted;
+    {
+        std::lock_guard<std::mutex> lock(g_sysMu);
+        for (size_t i = 0; i < paths.size(); ++i)
+            if (used[i])
+                for (const settings::ColorParam& cp : s.colors[i].params)
+                    if (!g_paramNames.count(cp.name)) wanted.push_back(cp.name);
+    }
+    for (const std::string& n : wanted) {
+        ue::FName fname;
+        bool ok = ue::FindName(n.c_str(), fname);
+        std::lock_guard<std::mutex> lock(g_sysMu);
+        if (ok) g_paramNames[n] = fname;
+        Log("EFFECT_PARAMETER %s %s", n.c_str(), ok ? "found" : "not in the name pool yet (its effect is not loaded)");
+    }
     std::lock_guard<std::mutex> lock(g_sysMu);
     for (size_t i = 0; i < paths.size(); ++i) {
         const std::string& name = s.colors[i].name;
@@ -360,9 +431,11 @@ void GameTick() {
         else
             g_loadFailed.insert(path);
     }
-    if (ok)
+    if (ok) {
         Log("EFFECT_LOADED in %llu ms, kept loaded: %s", static_cast<unsigned long long>(GetTickCount64() - t0),
             path.c_str());
+        g_resolveWanted = true;  // its parameters' names are in the pool now
+    }
     else
         Log("EFFECT_LOAD_FAILED %s: %s", obj ? "not a Niagara system" : "the game found no such asset", path.c_str());
 }
@@ -416,6 +489,8 @@ Step Schedule(const settings::Spark& sp, uint32_t d, int spawned) {
     if (sp.every > 0 && k % sp.every) return Step::Wait;
     return Step::Spawn;
 }
+
+bool TakeResolveRequest() { return g_resolveWanted.exchange(false); }
 
 void LogStats() {
     Log("EFFECTS this match: %d effects, %d sounds, %d failed spawns%s", g_effects.exchange(0), g_sounds.exchange(0),

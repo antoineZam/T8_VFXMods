@@ -8,11 +8,19 @@
 namespace ms::settings {
 
 // The colours every install has (more come from effect_<name> keys). Index = position in Settings::colors.
-enum BuiltInColor { kBlue, kRed, kGold, kPurple, kBlack, kBuiltInColors };
+enum BuiltInColor { kBlue, kRed, kGold, kPurple, kHitPurple, kReina, kBuiltInColors };
+
+// A user parameter of the effect set on each spawned component: 1 value = a float, 3 or 4 = a colour (RGBA).
+struct ColorParam {
+    std::string name;  // as the effect exposes it: User.Minimum_Color
+    int count = 0;
+    float value[4] = {0, 0, 0, 1};
+};
 
 struct Color {
-    std::string name;  // what <spark>_color names: lowercase letters, digits, _
-    std::string path;  // the Niagara system: /Game/.../NS_X.NS_X
+    std::string name;                // what <spark>_color names: lowercase letters, digits, _
+    std::string path;                // the Niagara system: /Game/.../NS_X.NS_X
+    std::vector<ColorParam> params;  // effect_<name>.<parameter> = r, g, b[, a] (or one number)
 };
 
 struct Spark {
