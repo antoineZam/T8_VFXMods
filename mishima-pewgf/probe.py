@@ -280,9 +280,9 @@ def watch(game, args):
                     if pressed:
                         hits[s][move, pressed] += 1
                     if pressed or not args.only_perfect:
-                        print('P%d frame %-8d %5s -> %-5d%-14s%s | inputs, newest first: %s'
+                        print('P%d frame %-8d %5s -> %-5d%-18s%s | inputs, newest first: %s'
                               % (s + 1, frame, last[s][1], move,
-                                 '  13f:' + button_name(pressed) if pressed else '',
+                                 '  perfect:' + button_name(pressed) if pressed else '',
                                  ' (frames skipped)' if skipped else '',
                                  ' '.join(show(w) for w in list(history[s])[:6])))
                 last[s] = (frame, move)
