@@ -15,7 +15,7 @@ call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 if not exist build\obj mkdir build\obj
 set "CFLAGS=/nologo /std:c++17 /O2 /MT /EHsc /W4 /WX /Zi /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX"
 cl %CFLAGS% /Fo:build\obj\ /Fd:build\obj\ src\*.cpp /LD /Fe:build\MishimaSparks.asi ^
-   /link /INCREMENTAL:NO /DEBUG /OPT:REF /OPT:ICF /PDB:build\MishimaSparks.pdb kernel32.lib version.lib || exit /b 1
+   /link /INCREMENTAL:NO /DEBUG /OPT:REF /OPT:ICF /PDB:build\MishimaSparks.pdb kernel32.lib version.lib winmm.lib || exit /b 1
 echo built %CD%\build\MishimaSparks.asi
 if /i not "%~1"=="test" exit /b 0
 if not exist build\test mkdir build\test
