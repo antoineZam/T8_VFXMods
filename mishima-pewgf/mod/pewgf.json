@@ -1,6 +1,6 @@
 {
  "name": "Mishima PEWGF spark",
- "description": "Kazuya's spark on a perfect (13f) EWGF for every Mishima (blue, red for Devil Jin)",
+ "description": "Kazuya's spark on a perfect (13f) EWGF for every Mishima (blue, red for Devil Jin), and on Reina's perfect EWGK",
  "effects": {
   "blue": "/Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22.ns_ef_cmnSpecialShot22",
   "red": "/Game/Effect/PolarisKGRwork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22_Red.ns_ef_cmnSpecialShot22_Red",
@@ -19,7 +19,8 @@
  "fighters": [
   {"key": "kazuya", "name": "Kazuya", "class": "BP_Character_GRL_C", "electric": 1801, "before": [1788, 1786]},
   {"key": "devil_jin", "name": "Devil Jin", "class": "BP_Character_SWL_C", "electric": 1791, "before": [1783, 1780], "settings": {"color": "red"}},
-  {"key": "reina", "name": "Reina", "class": "BP_Character_ZBR_C", "electric": 1845, "before": [1834, 1841]},
+  {"key": "reina", "name": "Reina", "class": "BP_Character_ZBR_C", "electric": 1845, "before": [1834, 1841],
+   "moves": [{"key": "pewgk", "what": "perfect EWGK", "move": 1861, "before": [1834, 1841], "condition": "perfect_df3", "socket": "L_Foot"}]},
   {"key": "heihachi", "name": "Heihachi", "class": "BP_Character_BEE_C", "electric": 1776, "before": [1771, 1769]},
   {"key": "jin", "name": "Jin", "class": "BP_Character_ANT_C", "electric": 1937, "before": [1931, 1932]}
  ],
