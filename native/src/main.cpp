@@ -85,6 +85,13 @@ void LogT8Mods() {
 
 // ---- game thread ----------------------------------------------------------------------------------------------
 std::atomic<int> g_decisions[16][2];  // per rule: spark, no spark (this match)
+std::atomic<int> g_replayedDecisions{0};  // electrics played again after a rollback, same outcome (this match)
+struct LastDecision {  // game thread only
+    bool valid = false;
+    uint32_t frame = 0, move = 0;
+    bool spark = false;
+};
+LastDecision g_lastDecision[2];
 
 std::string Inputs(const track::History& h, int n) {
     std::string out;
@@ -104,14 +111,26 @@ void OnMoveChange(int side, uint32_t frame, uint32_t from, uint32_t to, const tr
     const rules::Rule* r = rules::Find(actor.cls, to);
     if (!r) return;
     rules::Decision d = rules::Decide(*r, h.w, h.n);
-    ++g_decisions[rules::Index(r)][d.spark ? 0 : 1];
-    Log("DECISION %s %s P%d frame %u %u -> %u: %s | inputs, newest first: %s", d.spark ? "SPARK   " : "NO_SPARK", r->key,
-        side + 1, frame, from, to,
+    // The same electric played again after a rollback (same side, frame and move): decided once. If the outcome
+    // changes (the game corrected the inputs it had guessed), the new one applies.
+    LastDecision& last = g_lastDecision[side];
+    bool replay = last.valid && last.frame == frame && last.move == to;
+    if (replay && last.spark == d.spark) {
+        ++g_replayedDecisions;
+        return;
+    }
+    last = {true, frame, to, d.spark};
+    if (!replay) ++g_decisions[rules::Index(r)][d.spark ? 0 : 1];
+    Log("DECISION %s %s P%d frame %u %u -> %u: %s%s | inputs, newest first: %s", d.spark ? "SPARK   " : "NO_SPARK",
+        r->key, side + 1, frame, from, to,
         d.noInputData ? "no input data (CPU or dummy)"
         : d.pressed   ? (r->button == track::BUTTON_3 ? "perfect f,n,df+3" : "perfect f,n,df+2")
                       : "not a perfect input",
-        Inputs(h, 6).c_str());
-    if (d.spark) effects::OnSpark(side, rules::Index(r), frame, to);
+        replay ? " (changed after a rollback)" : "", Inputs(h, 6).c_str());
+    if (d.spark)
+        effects::OnSpark(side, rules::Index(r), frame, to);
+    else if (replay)
+        effects::Cancel(side);
 }
 
 void OnNewFrame(int side, uint32_t frame, uint32_t move) {
@@ -167,6 +186,7 @@ void LogDecisions() {
         int s = g_decisions[i][0].exchange(0), n = g_decisions[i][1].exchange(0);
         if (s || n) Log("DECISIONS %s (%s %s): spark %d, no spark %d", all[i].key, all[i].fighter, all[i].what, s, n);
     }
+    if (int r = g_replayedDecisions.exchange(0)) Log("DECISIONS %d electric(s) played again after a rollback, decided once", r);
 }
 
 void WatchMatches() {

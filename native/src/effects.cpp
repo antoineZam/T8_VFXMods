@@ -16,6 +16,7 @@
 #include "mem.h"
 #include "rules.h"
 #include "settings.h"
+#include "track.h"
 #include "ue.h"
 
 namespace ms::effects {
@@ -66,6 +67,7 @@ struct Active {
     uint32_t start = 0, move = 0;
     int spawned = 0;
     bool sounded = false;
+    int lastD = -1;  // the furthest frame after the start already handled (a rollback plays some again)
 };
 Active g_active[2];
 struct SocketCache {
@@ -451,19 +453,25 @@ void OnSpark(int side, int rule, uint32_t frame, uint32_t move) {
         WarnOnce(2, "SPARK %s: effects are not available (see EFFECTS_INIT / EFFECTS_DISABLED)", r.key);
         return;
     }
-    g_active[side] = Active{rule, frame, move, 0, false};
+    g_active[side] = Active{rule, frame, move, 0, false, -1};
 }
 
 void OnFrame(int side, uint32_t frame, uint32_t move) {
     Active& a = g_active[side];
     if (a.rule < 0) return;
-    if (move != a.move || frame < a.start) {  // the move ended (or a new round)
+    if (frame < a.start) {  // a rollback to before the electric: the game plays it again (decided once)
+        if (a.start - frame > track::kMaxRollback) a.rule = -1;  // far back: a new round
+        return;
+    }
+    if (move != a.move) {  // the move ended
         a.rule = -1;
         return;
     }
     const settings::Settings& s = settings::Current();
     const settings::Spark& sp = s.spark[a.rule];
     uint32_t d = frame - a.start;
+    if (static_cast<int>(d) <= a.lastD) return;  // played again after a rollback: its effect is already there
+    a.lastD = static_cast<int>(d);
     Step step = Schedule(sp, d, a.spawned);
     if (step == Step::Wait) return;
     if (step == Step::Stop || !s.enabled || !sp.on || g_disabled) {
@@ -491,6 +499,8 @@ Step Schedule(const settings::Spark& sp, uint32_t d, int spawned) {
 }
 
 bool TakeResolveRequest() { return g_resolveWanted.exchange(false); }
+
+void Cancel(int side) { g_active[side].rule = -1; }
 
 void LogStats() {
     Log("EFFECTS this match: %d effects, %d sounds, %d failed spawns%s", g_effects.exchange(0), g_sounds.exchange(0),
