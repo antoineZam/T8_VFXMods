@@ -1,0 +1,56 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <string>
+
+#include "game.h"
+
+// Per-frame reading of both players: move changes, 16-frame input history, the perfect-input check.
+namespace ms::track {
+
+// Input word: low nibble = directions relative to the side the fighter faces, buttons above it.
+constexpr uint32_t UP = 0x1, DOWN = 0x2, BACK = 0x4, FORWARD = 0x8, DIRECTIONS = 0xF;
+constexpr uint32_t BUTTON_2 = 0x8000, BUTTON_3 = 0x1000;
+
+// The last 16 input words, newest first.
+struct History {
+    uint32_t w[16] = {};
+    int n = 0;
+    void Push(uint32_t word);
+    void Clear() { n = 0; }
+};
+
+// The bit(s) of `button` newly pressed on a perfect electric input, else 0: within the last 6 frames, the frame N
+// where the button is pressed (held on N, not on N-1) is down-forward, N-1 is neutral or down, N-2 is forward alone
+// (f, n or d, df+button on three frames in a row). Same check as mishima-pewgf/probe.py perfect_input().
+uint32_t PerfectInput(const History& h, uint32_t button);
+// "df+2", "n", "b+0x40"... as probe.py shows inputs.
+std::string Show(uint32_t word);
+
+// One sampling source (the game-thread hook, or the polling thread). Used by one thread only; stats are atomic.
+class Tracker {
+   public:
+    explicit Tracker(const char* tag) : tag_(tag) {}
+    // Reads both players; logs a line on each move change. Returns true when a new frame was seen on a side.
+    bool Sample(const uintptr_t players[2], const game::Offsets& o);
+    // Coverage of the match that just ended (any thread); the owning thread forgets it at its next Sample.
+    void LogStatsAndReset();
+    uint32_t LastFrame(int side) const { return side_[side].lastFrame.load(); }
+    uint64_t Frames(int side) const { return side_[side].frames.load(); }
+
+   private:
+    struct Side {
+        uintptr_t player = 0;
+        uint32_t frame = 0, move = 0;
+        bool seen = false;
+        History hist;
+        std::atomic<uint64_t> frames{0}, skips{0}, moves{0};
+        std::atomic<uint32_t> firstFrame{0}, lastFrame{0}, maxGap{0};
+    };
+    void ResetSide(Side& s, uintptr_t player);
+    const char* tag_;
+    Side side_[2];
+    std::atomic<bool> resetRequested_{false};
+};
+
+}  // namespace ms::track

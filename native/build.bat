@@ -1,7 +1,8 @@
 @echo off
 rem Builds build\MishimaSparks.asi with the Visual Studio C++ build tools (2019 or later, x64).
 rem   build.bat        the mod
-rem   build.bat test   also build\static_scan.exe (runs the load-time pattern scans on the game exe on disk)
+rem   build.bat test   also the tests: build\static_scan.exe (the load-time pattern scans on the game exe on disk),
+rem                    build\hook_test.exe (the vtable hook), build\perfect_test.exe (run by tests\check_perfect.py)
 setlocal
 cd /d "%~dp0"
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -20,4 +21,6 @@ if /i not "%~1"=="test" exit /b 0
 if not exist build\test mkdir build\test
 cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\static_scan.cpp src\mem.cpp src\ue.cpp src\game.cpp ^
    /Fe:build\static_scan.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
-echo built %CD%\build\static_scan.exe
+cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\perfect_test.cpp src\track.cpp src\mem.cpp src\log.cpp ^
+   /Fe:build\perfect_test.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
+echo built the tests in %CD%\build

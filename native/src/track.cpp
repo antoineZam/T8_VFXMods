@@ -1,0 +1,116 @@
+#include "track.h"
+
+#include <cstdio>
+#include <cstring>
+
+#include "log.h"
+#include "mem.h"
+
+namespace ms::track {
+
+void History::Push(uint32_t word) {
+    memmove(w + 1, w, sizeof w - sizeof *w);
+    w[0] = word;
+    if (n < 16) ++n;
+}
+
+uint32_t PerfectInput(const History& h, uint32_t button) {
+    for (int i = 0; i < 6 && i + 2 < h.n; ++i) {
+        uint32_t cur = h.w[i];
+        if (!(cur & button)) continue;
+        uint32_t prev = h.w[i + 1];
+        uint32_t pressed = cur & ~prev & button;
+        if (!pressed) continue;  // held since before: look at an older frame
+        uint32_t d0 = cur & DIRECTIONS, d1 = prev & DIRECTIONS, d2 = h.w[i + 2] & DIRECTIONS;
+        uint32_t first = d0 == (DOWN | FORWARD) ? FORWARD : d0 == (DOWN | BACK) ? BACK : 0;
+        return first && !(d1 & ~DOWN) && d2 == first ? pressed : 0;
+    }
+    return 0;
+}
+
+std::string Show(uint32_t word) {
+    std::string out;
+    uint32_t d = word & DIRECTIONS;
+    if (d & UP) out += 'u';
+    if (d & DOWN) out += 'd';
+    if (d & BACK) out += 'b';
+    if (d & FORWARD) out += 'f';
+    if (out.empty()) out = "n";
+    uint32_t rest = word & ~DIRECTIONS;
+    if (rest & BUTTON_2) out += "+2", rest &= ~BUTTON_2;
+    if (rest & BUTTON_3) out += "+3", rest &= ~BUTTON_3;
+    if (rest) {
+        char b[16];
+        snprintf(b, sizeof b, "+%#x", rest);
+        out += b;
+    }
+    return out;
+}
+
+void Tracker::ResetSide(Side& s, uintptr_t player) {
+    s.player = player;
+    s.frame = s.move = 0;
+    s.seen = false;
+    s.hist.Clear();
+    s.frames = s.skips = s.moves = 0;
+    s.firstFrame = s.lastFrame = s.maxGap = 0;
+}
+
+bool Tracker::Sample(const uintptr_t players[2], const game::Offsets& o) {
+    bool any = false;
+    if (resetRequested_.exchange(false))
+        for (Side& s : side_) ResetSide(s, 0);
+    for (int side = 0; side < 2; ++side) {
+        Side& s = side_[side];
+        uintptr_t p = players[side];
+        if (p != s.player) ResetSide(s, p);
+        uint32_t frame, move, input;
+        if (!Rd(p + o.frame, frame) || !Rd(p + o.move, move) || !Rd(p + o.input, input) || frame == 0) continue;
+        if (s.seen && frame == s.frame) continue;
+        if (s.seen && frame < s.frame) ResetSide(s, p);  // frame counter went back: a new round or match
+        uint32_t gap = s.seen ? frame - s.frame : 1;
+        if (gap > 1) {
+            ++s.skips;
+            if (gap > s.maxGap) s.maxGap = gap;
+        }
+        s.hist.Push(input);
+        ++s.frames;
+        if (!s.firstFrame) s.firstFrame = frame;
+        s.lastFrame = frame;
+        if (s.seen && move != s.move) {
+            ++s.moves;
+            uint32_t p2 = PerfectInput(s.hist, BUTTON_2), p3 = PerfectInput(s.hist, BUTTON_3);
+            std::string inputs;
+            for (int i = 0; i < 6 && i < s.hist.n; ++i) inputs += (i ? " " : "") + Show(s.hist.w[i]);
+            char flags[32] = "";
+            if (p2 || p3) snprintf(flags, sizeof flags, "  perfect:%s%s", p2 ? "2" : "", p3 ? "3" : "");
+            Log("%s P%d frame %-8u %5u -> %-5u%-14s%s | inputs, newest first: %s", tag_, side + 1, frame, s.move, move,
+                flags, gap > 1 ? " (frames skipped)" : "", inputs.c_str());
+        }
+        s.frame = frame;
+        s.move = move;
+        s.seen = true;
+        any = true;
+    }
+    return any;
+}
+
+void Tracker::LogStatsAndReset() {
+    for (int side = 0; side < 2; ++side) {
+        Side& s = side_[side];
+        uint64_t frames = s.frames;
+        if (frames) {
+            uint32_t first = s.firstFrame, last = s.lastFrame;
+            uint64_t span = last >= first ? uint64_t(last) - first + 1 : 0;
+            Log("STATS %s P%d frames_seen=%llu of %llu (%.2f%%) frame %u..%u, gaps=%llu max_gap=%u, move_changes=%llu", tag_,
+                side + 1, static_cast<unsigned long long>(frames), static_cast<unsigned long long>(span),
+                span ? 100.0 * frames / span : 0.0, first, last, static_cast<unsigned long long>(s.skips.load()),
+                s.maxGap.load(), static_cast<unsigned long long>(s.moves.load()));
+        } else {
+            Log("STATS %s P%d no frame seen", tag_, side + 1);
+        }
+    }
+    resetRequested_ = true;
+}
+
+}  // namespace ms::track
