@@ -1,5 +1,5 @@
 #pragma once
 
 #define MS_NAME "MishimaSparks"
-#define MS_VERSION "0.3.0"
-#define MS_STAGE "milestone 3: spark decisions logged (read only)"
+#define MS_VERSION "0.4.0"
+#define MS_STAGE "milestone 4: effect on the socket, sound, timing, colours, live ini"

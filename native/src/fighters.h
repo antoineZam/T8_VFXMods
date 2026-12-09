@@ -3,8 +3,9 @@
 #include <string>
 #include <vector>
 
-// Which fighter actor (BP_Character_XXX_C) plays which side. The player structs of the battle root are TEKKEN data,
-// not Unreal objects: the link to the actor is found at each match, by two independent methods.
+// Which fighter actor (BP_Character_XXX_C) plays which side, and its components. The player structs of the
+// battle root are TEKKEN data, not Unreal objects; the actor carries the side in PolarisCharacterActor's
+// reflected property PlayerNumber (0 = P1, 1 = P2; Practice keeps a third fighter actor with 2).
 namespace ms::fighters {
 
 struct Actor {
@@ -12,28 +13,23 @@ struct Actor {
     std::string name, cls;
 };
 
-// The live fighter actors (class BP_Character_*_C; not components, not class defaults).
+// Reflection lookups (watch thread, once): PlayerNumber's offset, the component classes.
+bool Init(std::string& report);
+// The live fighter actors (class BP_Character_*_C; not components, not class defaults). Watch thread.
 std::vector<Actor> FindActors();
 
-// New match: forgets the sides, remembers the actors present. Any thread.
-void Reset(const std::vector<Actor>& present);
-// Side -> actor, once known (thread-safe).
-bool SideActor(int side, Actor& out);
-bool Resolved();
-// The classes of the actors present (to match a rule while the sides are not known yet).
-std::vector<std::string> PresentClasses();
+// Game thread, on every hooked ProcessEvent: the actor's PlayerNumber gives its side. A new actor takes a side
+// when the one holding it has not ticked for 200 ms (character change, new match).
+void OnActorEvent(uintptr_t actor);
+bool SideActor(int side, Actor& out);  // any thread
 
-// Method 1 (watch thread): the Unreal objects each player struct points to, followed up their Outer chain to a
-// fighter actor. Logs what it finds.
-void MapByPlayerRefs(const uintptr_t players[2]);
-// Method 2 (game thread): the actor receiving OnPlayerMotionShift right after a side's move changed gets a vote.
-void NoteMoveChange(int side, uint32_t frame);
-void NoteMotionShift(uintptr_t actor, const uint32_t sideFrames[2]);
-void LogVotes();
-
-// Diagnostics (watch thread): objects the battle root points to; fighter-class properties that differ between
-// the actors present.
-void LogRootRefs(uintptr_t root);
-void LogActorProperties(const std::vector<Actor>& actors);
+// Watch thread: lists the skeletal mesh components and Wwise components of a side's actor once it changes.
+void ScanComponents();
+struct Components {
+    uintptr_t actor = 0;
+    std::vector<uintptr_t> meshes;  // SkeletalMeshComponent or subclass, outer chain up to the actor
+    uintptr_t ak = 0;               // AkComponent, 0 if none
+};
+bool SideComponents(int side, Components& out);  // false until scanned for the side's current actor
 
 }  // namespace ms::fighters

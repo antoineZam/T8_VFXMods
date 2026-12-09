@@ -1,20 +1,23 @@
-// MishimaSparks: native TEKKEN 8 mod loaded by the Ultimate ASI Loader (dinput8.dll).
-// Milestone 3: both fighters read every frame on the game thread (our function in the fighters' ProcessEvent
-// vtable slot); when a spark's electric starts, the decision is logged (perfect input, or no input data for the
-// CPU / dummy side), to compare with T8Mods.log. Which actor plays which side is found at each match.
-// Still read only: nothing is called in the game.
+// MishimaSparks: native TEKKEN 8 mod loaded by the Ultimate ASI Loader (dinput8.dll): the Mishima sparks of
+// mishima-pewgf without T8VFX or T8Mods.
+// Both fighters are read every frame on the game thread (our function in the fighters' ProcessEvent vtable slot).
+// When a spark's electric starts on a perfect input (or on the CPU / dummy side, which has no input data), the
+// Niagara effect is attached to the fighter's socket and re-spawned on the spark's timing, with its sound.
+// Settings: MishimaSparks.ini (re-read when saved). Log: MishimaSparks.log.
 #include <windows.h>
 
 #include <atomic>
 #include <string>
 #include <vector>
 
+#include "effects.h"
 #include "fighters.h"
 #include "game.h"
 #include "hook.h"
 #include "log.h"
 #include "mem.h"
 #include "rules.h"
+#include "settings.h"
 #include "track.h"
 #include "ue.h"
 #include "version.h"
@@ -74,55 +77,10 @@ void LogT8Mods() {
     HMODULE t8 = GetModuleHandleW(L"T8Mods.asi");
     if (!t8) t8 = GetModuleHandleW(L"dsound.dll");
     if (t8 && ModulePath(t8).find("T8Mods") != std::string::npos)
-        Log("T8MODS loaded too (%s): nothing is shared with it", ModulePath(t8).c_str());
+        Log("T8MODS loaded too (%s): both mods show their sparks; switch its rules off in T8Mods.ini to see ours alone",
+            ModulePath(t8).c_str());
     else
         Log("T8MODS not loaded");
-}
-
-// ---- reflection (looked up once, not called yet) ------------------------------------------------------------
-const char* kFunctions[] = {
-    "/Script/Polaris.PolarisCharacterActor:OnPlayerMotionShift",
-    "/Script/Niagara.NiagaraFunctionLibrary:SpawnSystemAttached",
-    "/Script/Engine.SceneComponent:DoesSocketExist",
-    "/Script/Engine.SceneComponent:SetRelativeScale3D",
-    "/Script/Engine.Actor:K2_GetComponentsByClass",
-    "/Script/AkAudio.AkGameplayStatics:PostEventByName",
-    "/Script/Engine.KismetSystemLibrary:LoadAsset_Blocking",
-};
-const char* kEffects[] = {  // mishima-pewgf/mod/pewgf.json: blue, red, gold
-    "/Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22.ns_ef_cmnSpecialShot22",
-    "/Game/Effect/PolarisKGRwork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22_Red.ns_ef_cmnSpecialShot22_Red",
-    "/Game/Effect/PolarisV108Work/Common/NiagaraSystem/NS_EF_SpecialParticle03.NS_EF_SpecialParticle03",
-};
-std::atomic<uintptr_t> g_motionShift{0};
-
-void LogReflection() {
-    std::vector<std::string> paths(std::begin(kFunctions), std::end(kFunctions));
-    std::vector<uintptr_t> found = ue::FindObjects(paths);
-    if (found[1] && !ue::E.fieldName) {
-        std::string r;
-        bool ok = ue::FindFieldLayout(found[1], "SystemTemplate", r);
-        Log("FFIELD_LAYOUT %s %s", ok ? "found:" : "NOT FOUND:", r.c_str());
-    }
-    g_motionShift = found[0];
-    for (size_t i = 0; i < paths.size(); ++i) {
-        if (!found[i]) {
-            Log("REFLECTION_MISSING %s", paths[i].c_str());
-            continue;
-        }
-        Log("UFUNCTION %s = %#llx parms_size=%#x", paths[i].c_str(), U(found[i]),
-            RdOr<uint16_t>(found[i] + ue::kFuncParmsSize, 0));
-        if (i == 0)
-            for (const ue::Param& p : ue::Params(found[i]))
-                Log("UFUNCTION_PARAM %s %s @%#x size %#x", p.name.c_str(), p.type.c_str(), p.offset, p.size);
-    }
-}
-
-void LogEffects() {
-    std::vector<std::string> paths(std::begin(kEffects), std::end(kEffects));
-    std::vector<uintptr_t> found = ue::FindObjects(paths);
-    for (size_t i = 0; i < paths.size(); ++i)
-        Log("NIAGARA_SYSTEM %s %s", found[i] ? "loaded" : "not loaded", paths[i].c_str());
 }
 
 // ---- game thread ----------------------------------------------------------------------------------------------
@@ -134,55 +92,40 @@ std::string Inputs(const track::History& h, int n) {
     return out;
 }
 
-// The spark decision when a rule's electric starts: a perfect input with the rule's button, or no input data at
-// all (CPU / dummy: T8Mods plays the effect on every electric then).
+// The spark decision when a rule's electric starts on a side: a perfect input with the rule's button, or no input
+// data at all (CPU / dummy: T8Mods plays the effect on every electric then).
 void OnMoveChange(int side, uint32_t frame, uint32_t from, uint32_t to, const track::History& h) {
-    fighters::NoteMoveChange(side, frame);
     if (!rules::IsRuleMove(to)) return;
     fighters::Actor actor;
-    bool confirmed = fighters::SideActor(side, actor);
-    const rules::Rule* r = nullptr;
-    if (confirmed) {
-        r = rules::Find(actor.cls, to);
-    } else {
-        for (const std::string& cls : fighters::PresentClasses())
-            if ((r = rules::Find(cls, to)) != nullptr) break;
+    if (!fighters::SideActor(side, actor)) {
+        Log("DECISION skipped: P%d's fighter is not known yet (move %u)", side + 1, to);
+        return;
     }
+    const rules::Rule* r = rules::Find(actor.cls, to);
     if (!r) return;
     rules::Decision d = rules::Decide(*r, h.w, h.n);
     ++g_decisions[rules::Index(r)][d.spark ? 0 : 1];
-    Log("DECISION %s %s P%d frame %u %u -> %u: %s%s | inputs, newest first: %s", d.spark ? "SPARK   " : "NO_SPARK", r->key,
+    Log("DECISION %s %s P%d frame %u %u -> %u: %s | inputs, newest first: %s", d.spark ? "SPARK   " : "NO_SPARK", r->key,
         side + 1, frame, from, to,
         d.noInputData ? "no input data (CPU or dummy)"
         : d.pressed   ? (r->button == track::BUTTON_3 ? "perfect f,n,df+3" : "perfect f,n,df+2")
                       : "not a perfect input",
-        confirmed ? "" : " [sides not known yet: matched on the classes present]", Inputs(h, 6).c_str());
+        Inputs(h, 6).c_str());
+    if (d.spark) effects::OnSpark(side, rules::Index(r), frame, to);
 }
 
-track::Tracker g_tracker("MOVE", &OnMoveChange);
-std::atomic<int> g_motionLogged{0};
+void OnNewFrame(int side, uint32_t frame, uint32_t move) { effects::OnFrame(side, frame, move); }
 
-void OnFighterEvent(uintptr_t self, uintptr_t function, uintptr_t parms) {
+track::Tracker g_tracker("MOVE", &OnMoveChange, &OnNewFrame);
+
+void OnFighterEvent(uintptr_t self, uintptr_t /*function*/, uintptr_t /*parms*/) {
+    fighters::OnActorEvent(self);
     uintptr_t players[2];
-    if (!game::Players(g_rootStorage, g_off, players)) return;
-    g_tracker.Sample(players, g_off);
-    if (function && function == g_motionShift.load(std::memory_order_relaxed)) {
-        uint32_t frames[2] = {g_tracker.LastFrame(0), g_tracker.LastFrame(1)};
-        fighters::NoteMotionShift(self, frames);
-        if (g_motionLogged.fetch_add(1) < 12) {
-            uint8_t bytes[16] = {};
-            SafeCopy(bytes, parms, sizeof bytes);
-            char hex[64] = "";
-            for (int i = 0; i < 16; ++i) snprintf(hex + i * 3, 4, "%02x ", bytes[i]);
-            Log("MOTION_SHIFT on %s parms %s| P1 move %u frame %u, P2 move %u frame %u", ue::ObjName(self).c_str(), hex,
-                RdOr<uint32_t>(players[0] + g_off.move, 0), frames[0], RdOr<uint32_t>(players[1] + g_off.move, 0),
-                frames[1]);
-        }
-    }
+    if (game::Players(g_rootStorage, g_off, players)) g_tracker.Sample(players, g_off);
 }
 
 // ---- watch thread ---------------------------------------------------------------------------------------------
-void SetupMatch(const uintptr_t players[2], bool first) {
+void SetupMatch(bool first) {
     std::vector<fighters::Actor> actors = fighters::FindActors();
     for (const fighters::Actor& a : actors) {
         uintptr_t vt = RdOr<uintptr_t>(a.obj, 0);
@@ -191,15 +134,14 @@ void SetupMatch(const uintptr_t players[2], bool first) {
         Log("FIGHTER %s (%s) = %#llx vtable_rva=%#llx hook: %s%s", a.name.c_str(), a.cls.c_str(), U(a.obj), Rva(vt),
             ok ? "" : "FAILED ", r.c_str());
     }
-    fighters::Reset(actors);
-    if (first) LogReflection();
-    fighters::LogRootRefs(RdOr<uintptr_t>(g_rootStorage, 0));
-    fighters::MapByPlayerRefs(players);
     if (first) {
-        fighters::LogActorProperties(actors);
-        LogEffects();
+        std::string r;
+        bool ok = fighters::Init(r);
+        Log("FIGHTERS_INIT %s %s", ok ? "ok:" : "FAILED:", r.c_str());
+        ok = effects::Init(r);
+        Log("EFFECTS_INIT %s %s", ok ? "ok:" : "FAILED (decisions only):", r.c_str());
     }
-    if (!fighters::Resolved()) Log("SIDES not known yet: decisions match rules on the classes present until then");
+    effects::ResolveSystems();
 }
 
 void LogDecisions() {
@@ -213,6 +155,13 @@ void LogDecisions() {
 void WatchMatches() {
     bool inMatch = false, active = false, first = true;
     for (;;) {
+        std::string r;
+        if (settings::ReloadIfChanged(r)) {
+            Log("SETTINGS %s", r.c_str());
+            g_tracker.SetLogMoves(settings::Current().logMoves);
+            if (!first) effects::ResolveSystems();
+        }
+        fighters::ScanComponents();
         uintptr_t players[2] = {};
         bool now = game::Players(g_rootStorage, g_off, players);
         bool running = now && RdOr<uint32_t>(players[0] + g_off.frame, 0) != 0;
@@ -221,7 +170,7 @@ void WatchMatches() {
             Log("MATCH_RUNNING frame=%u", RdOr<uint32_t>(players[0] + g_off.frame, 0));
             if (first) LogT8Mods();
             Sleep(500);  // fighters finish spawning
-            if (game::Players(g_rootStorage, g_off, players)) SetupMatch(players, first);
+            SetupMatch(first);
             first = false;
         }
         if (!now && inMatch) {
@@ -229,7 +178,7 @@ void WatchMatches() {
                 static_cast<unsigned long long>(hook::Faults()));
             g_tracker.LogStatsAndReset();
             LogDecisions();
-            fighters::LogVotes();
+            effects::LogStats();
         }
         inMatch = now;
         active = running;
@@ -245,8 +194,11 @@ DWORD WINAPI MainThread(LPVOID) {
         return 0;
     }
     LogGameAndLoaders();
-
     std::string r;
+    settings::Load(ModDir() + ModStem() + L".ini", r);
+    Log("SETTINGS %s", r.c_str());
+    g_tracker.SetLogMoves(settings::Current().logMoves);
+
     bool globals = ue::FindGlobals(g_exe, r);
     Log("UE_GLOBALS %s", r.c_str());
     g_rootStorage = game::FindRootStorage(g_exe, r);
@@ -272,7 +224,8 @@ DWORD WINAPI MainThread(LPVOID) {
     Log("PROCESS_EVENT %s", r.c_str());
     std::string list;
     for (const rules::Rule& rule : rules::All())
-        list += std::string(list.empty() ? "" : ", ") + rule.key + "=" + rule.cls + ":" + std::to_string(rule.move);
+        list += std::string(list.empty() ? "" : ", ") + rule.key + "=" + rule.cls + ":" + std::to_string(rule.move) + "@" +
+                rule.socket;
     Log("RULES %zu: %s", rules::All().size(), list.c_str());
 
     hook::SetCallback(&OnFighterEvent);

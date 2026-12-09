@@ -77,21 +77,26 @@ bool Tracker::Sample(const uintptr_t players[2], const game::Offsets& o) {
         ++s.frames;
         if (!s.firstFrame) s.firstFrame = frame;
         s.lastFrame = frame;
-        if (s.seen && move != s.move) {
-            ++s.moves;
-            uint32_t p2 = PerfectInput(s.hist, BUTTON_2), p3 = PerfectInput(s.hist, BUTTON_3);
-            std::string inputs;
-            for (int i = 0; i < 6 && i < s.hist.n; ++i) inputs += (i ? " " : "") + Show(s.hist.w[i]);
-            char flags[32] = "";
-            if (p2 || p3) snprintf(flags, sizeof flags, "  perfect:%s%s", p2 ? "2" : "", p3 ? "3" : "");
-            Log("%s P%d frame %-8u %5u -> %-5u%-14s%s | inputs, newest first: %s", tag_, side + 1, frame, s.move, move,
-                flags, gap > 1 ? " (frames skipped)" : "", inputs.c_str());
-            if (onMove_) onMove_(side, frame, s.move, move, s.hist);
-        }
+        bool changed = s.seen && move != s.move;
+        uint32_t from = s.move;
         s.frame = frame;
         s.move = move;
         s.seen = true;
         any = true;
+        if (changed) {
+            ++s.moves;
+            if (logMoves_) {
+                uint32_t p2 = PerfectInput(s.hist, BUTTON_2), p3 = PerfectInput(s.hist, BUTTON_3);
+                std::string inputs;
+                for (int i = 0; i < 6 && i < s.hist.n; ++i) inputs += (i ? " " : "") + Show(s.hist.w[i]);
+                char flags[32] = "";
+                if (p2 || p3) snprintf(flags, sizeof flags, "  perfect:%s%s", p2 ? "2" : "", p3 ? "3" : "");
+                Log("%s P%d frame %-8u %5u -> %-5u%-14s%s | inputs, newest first: %s", tag_, side + 1, frame, from, move,
+                    flags, gap > 1 ? " (frames skipped)" : "", inputs.c_str());
+            }
+            if (onMove_) onMove_(side, frame, from, move, s.hist);
+        }
+        if (onFrame_) onFrame_(side, frame, move);
     }
     return any;
 }

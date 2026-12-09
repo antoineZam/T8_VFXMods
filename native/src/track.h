@@ -29,13 +29,18 @@ std::string Show(uint32_t word);
 
 // Called on each move change, after the frame's input word is in the history.
 using MoveFn = void (*)(int side, uint32_t frame, uint32_t from, uint32_t to, const History& history);
+// Called on each new frame of a side, after MoveFn when the move changed on that frame.
+using FrameFn = void (*)(int side, uint32_t frame, uint32_t move);
 
 // Reads both players once per game frame. Used by one thread only (the game thread); stats are atomic.
 class Tracker {
    public:
-    explicit Tracker(const char* tag, MoveFn onMove = nullptr) : tag_(tag), onMove_(onMove) {}
-    // Reads both players; logs a line on each move change. Returns true when a new frame was seen on a side.
+    explicit Tracker(const char* tag, MoveFn onMove = nullptr, FrameFn onFrame = nullptr)
+        : tag_(tag), onMove_(onMove), onFrame_(onFrame) {}
+    // Reads both players. Returns true when a new frame was seen on a side.
     bool Sample(const uintptr_t players[2], const game::Offsets& o);
+    // Every move change in the log (as probe.py shows them), or not.
+    void SetLogMoves(bool on) { logMoves_ = on; }
     // Coverage of the match that just ended (any thread); the owning thread forgets it at its next Sample.
     void LogStatsAndReset();
     uint32_t LastFrame(int side) const { return side_[side].lastFrame.load(); }
@@ -53,8 +58,9 @@ class Tracker {
     void ResetSide(Side& s, uintptr_t player);
     const char* tag_;
     MoveFn onMove_;
+    FrameFn onFrame_;
     Side side_[2];
-    std::atomic<bool> resetRequested_{false};
+    std::atomic<bool> resetRequested_{false}, logMoves_{true};
 };
 
 }  // namespace ms::track
