@@ -197,8 +197,10 @@ bool Init(std::string& report) {
     g_postByName = f[3];
     g_niagaraCdo = f[4];
     g_akCdo = f[5];
-    std::string r;
-    if (g_spawn && !ue::E.fieldName) ue::FindFieldLayout(g_spawn, "SystemTemplate", r);
+    if (!ue::E.fieldName) {
+        report = "the FField layout is not known yet (parameters cannot be read)";
+        return false;
+    }
     o_spawn = {ue::ParamOffset(g_spawn, "SystemTemplate"), ue::ParamOffset(g_spawn, "AttachToComponent"),
                ue::ParamOffset(g_spawn, "AttachPointName"),   ue::ParamOffset(g_spawn, "LocationType"),
                ue::ParamOffset(g_spawn, "bAutoDestroy"),      ue::ParamOffset(g_spawn, "bAutoActivate"),

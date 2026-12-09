@@ -134,12 +134,26 @@ void SetupMatch(bool first) {
         Log("FIGHTER %s (%s) = %#llx vtable_rva=%#llx hook: %s%s", a.name.c_str(), a.cls.c_str(), U(a.obj), Rva(vt),
             ok ? "" : "FAILED ", r.c_str());
     }
-    if (first) {
-        std::string r;
-        bool ok = fighters::Init(r);
-        Log("FIGHTERS_INIT %s %s", ok ? "ok:" : "FAILED:", r.c_str());
-        ok = effects::Init(r);
-        Log("EFFECTS_INIT %s %s", ok ? "ok:" : "FAILED (decisions only):", r.c_str());
+    (void)first;
+    // Reflection first: reading a class's or a function's properties needs the FField layout. Whatever failed is
+    // tried again at the next match.
+    static bool layoutOk = false, fightersOk = false, effectsOk = false;
+    std::string r;
+    if (!layoutOk) {
+        uintptr_t fn = ue::FindObjects({"/Script/Niagara.NiagaraFunctionLibrary:SpawnSystemAttached"})[0];
+        layoutOk = fn && ue::FindFieldLayout(fn, "SystemTemplate", r);
+        Log("FFIELD_LAYOUT %s %s", layoutOk ? "found:" : "NOT FOUND (tried again at the next match):",
+            fn ? r.c_str() : "SpawnSystemAttached not found");
+        if (!layoutOk) return;
+    }
+    if (!fightersOk) {
+        fightersOk = fighters::Init(r);
+        Log("FIGHTERS_INIT %s %s", fightersOk ? "ok:" : "FAILED (tried again at the next match):", r.c_str());
+    }
+    if (!effectsOk) {
+        effectsOk = effects::Init(r);
+        Log("EFFECTS_INIT %s %s", effectsOk ? "ok:" : "FAILED (decisions only; tried again at the next match):",
+            r.c_str());
     }
     effects::ResolveSystems();
 }

@@ -29,6 +29,10 @@ std::atomic<bool> g_scanWanted[2];
 }  // namespace
 
 bool Init(std::string& report) {
+    if (!ue::E.fieldName) {
+        report = "the FField layout is not known yet (properties cannot be read)";
+        return false;
+    }
     std::vector<uintptr_t> f = ue::FindObjects({"/Script/Polaris.PolarisCharacterActor", "/Script/Engine.SkeletalMeshComponent",
                                                 "/Script/AkAudio.AkComponent"});
     g_meshClass = f[1];
