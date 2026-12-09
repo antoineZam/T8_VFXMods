@@ -32,19 +32,22 @@ ColorParam Rgb(const char* name, float r, float g, float b) {
     return p;
 }
 
-// blue / red / gold: the sparks of mishima-pewgf (the sparks themselves cannot be recoloured: see the Obsidian note on
-// spark colours). purple / hit_purple: effects of the game that expose colour parameters, set here to purple (any
-// colour works on them: effect_<name>.<parameter> = r, g, b). reina: Reina's own spark.
+const char* const kHitSpark = "/Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnhit00.ns_ef_cmnhit00";
+
+// blue / red / gold: the sparks of mishima-pewgf (they cannot be recoloured: see the Obsidian note on spark colours).
+// The others: the game's own hit spark, whose colour parameter User.PolarisColor (the way the game colours its hits)
+// takes any colour (effect_<name>.polariscolor = r, g, b). Tested in game: purple shows (2026-12-09).
 const std::vector<Color>& BuiltIn() {
     static const std::vector<Color> kColors = {
         {"blue", "/Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22.ns_ef_cmnSpecialShot22", {}},
         {"red", "/Game/Effect/PolarisKGRwork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22_Red.ns_ef_cmnSpecialShot22_Red", {}},
         {"gold", "/Game/Effect/PolarisV108Work/Common/NiagaraSystem/NS_EF_SpecialParticle03.NS_EF_SpecialParticle03", {}},
-        {"purple", "/Game/Effect/PolarisST18work/Stage/NiagaraSystem/Fire/NS_EF_ST18_Spark_Box.NS_EF_ST18_Spark_Box",
-         {Rgb("User.Minimum_Color", 0.6f, 0.05f, 1.0f), Rgb("User.Maximum_Color", 0.8f, 0.3f, 1.0f)}},
-        {"hit_purple", "/Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnhit00.ns_ef_cmnhit00",
-         {Rgb("User.PolarisColor", 0.45f, 0.05f, 0.9f)}},
-        {"reina", "/Game/Effect/Polariswork/Character/zbr/NiagaraSystem/NS_EF_Zbr_SparkXAxis.NS_EF_Zbr_SparkXAxis", {}},
+        {"purple", kHitSpark, {Rgb("User.PolarisColor", 0.45f, 0.05f, 0.9f)}},
+        {"pink", kHitSpark, {Rgb("User.PolarisColor", 1.0f, 0.2f, 0.6f)}},
+        {"green", kHitSpark, {Rgb("User.PolarisColor", 0.1f, 0.9f, 0.2f)}},
+        {"cyan", kHitSpark, {Rgb("User.PolarisColor", 0.1f, 0.8f, 1.0f)}},
+        {"orange", kHitSpark, {Rgb("User.PolarisColor", 1.0f, 0.4f, 0.05f)}},
+        {"white", kHitSpark, {Rgb("User.PolarisColor", 1.0f, 1.0f, 1.0f)}},
     };
     return kColors;
 }
@@ -87,7 +90,8 @@ std::string DefaultText(const Settings& d) {
          "; 1 = on / 0 = every spark off\n"
          "enabled = 1\n\n"
          "; ---------------- SPARKS ----------------\n"
-         "; <spark> = 1 on / 0 off ; _color = a colour below (blue, red, gold, purple, black, or your own) ;\n"
+         "; <spark> = 1 on / 0 off ; _color = a colour below (blue, red, gold, purple, pink, green, cyan, orange, white,\n"
+         "; or your own) ;\n"
          "; _delay = frames after the electric starts ;\n"
          "; _until_end 1 = until the move ends / 0 = _duration game frames (1-120) ; _scale 0.5-3 ;\n"
          "; _every = frames between two sparks (0 once, 2-10) ; _max = sparks per move (1-50)\n";
@@ -114,12 +118,14 @@ std::string DefaultText(const Settings& d) {
       << "\n\n"
          "; ---------------- COLOURS ----------------\n"
          "; Each colour is a Niagara effect of the game. blue / red / gold = the sparks of mishima-pewgf (they cannot be\n"
-         "; recoloured). purple = a spark burst of the game, hit_purple = the game's hit spark: both expose colour\n"
-         "; parameters, set here to purple (change the numbers for any colour: red, green, blue, from 0; above 1 glows\n"
-         "; more; black cannot show on a glowing effect). reina = Reina's own spark.\n"
-         "; Add your own: effect_<name> = <effect path>, then <spark>_color = <name>; effect_<name>.<parameter> = r, g, b\n"
-         "; (or one number) sets a parameter the effect exposes. An effect that is not in memory is loaded by the game at\n"
-         "; the start of the next match (or when this file is saved), then kept loaded.\n";
+         "; recoloured). purple / pink / green / cyan / orange / white = the game's own hit spark, whose colour parameter\n"
+         "; polariscolor takes any colour: red, green, blue, from 0 (above 1 glows more; black cannot show on a glowing\n"
+         "; effect). Make your own the same way, e.g.:\n"
+         ";   effect_violet = /Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnhit00.ns_ef_cmnhit00\n"
+         ";   effect_violet.polariscolor = 0.6, 0, 1\n"
+         "; then <spark>_color = violet. effect_<name> = <effect path> can name any other effect of the game, and\n"
+         "; effect_<name>.<parameter> = r, g, b (or one number) sets a parameter that effect exposes. An effect that is not in\n"
+         "; memory is loaded by the game at the start of the next match (or when this file is saved), then kept loaded.\n";
     for (const Color& c : d.colors) {
         o << "effect_" << c.name << " = " << c.path << "\n";
         for (const ColorParam& p : c.params) {
