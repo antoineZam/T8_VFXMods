@@ -85,8 +85,8 @@ python probe.py --side 1 --only-perfect              button 2 (default): the 13f
 python probe.py --side 1 --only-perfect --button any  any button: the summary says which bit made each move
 python probe.py --side 1 --button 0x8000             a button given by its bit in the input word
 ```
-Only button 2's bit in the input word is known (`BUTTON_BITS` in `probe.py`: 2 = `0x8000`). For another
-button (Reina's f,n,d,df:3, a cd1 or cd4), run with `--button any`, do a few perfect inputs with that
+Only the bits of buttons 2 and 3 in the input word are known (`BUTTON_BITS` in `probe.py`: 2 = `0x8000`,
+3 = `0x1000`, measured on Reina's f,n,d,df:3). For another button (a cd1 or cd4), run with `--button any`, do a few perfect inputs with that
 button, then Ctrl+C: the summary gives, for each move, the bit of the button that made it. Test it with
 `--button 0x<bit>`, or write it in `BUTTON_BITS` to use `--button <number>`. `condition = ewgf_13f` itself
 only knows button 2.

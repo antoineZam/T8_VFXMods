@@ -13,8 +13,8 @@ To find a fighter's EWGF: start TEKKEN 8, then the probe, pick the fighter as pl
 frequent first. The game goes through a 1-frame move before the electric: the electric is the
 move it lands on (Kazuya 1788 -> 1801).
 
-Another button (Reina's f,n,d,df:3, a cd1 or cd4): only button 2's bit in the input word is
-known (BUTTON_BITS). Run with --button any and do a few perfect inputs with that button: the
+Another button (a cd1 or cd4): only the bits of buttons 2 and 3 in the input word are known
+(BUTTON_BITS; 3 was measured on Reina's f,n,d,df:3). Run with --button any and do a few perfect inputs with that button: the
 summary gives, for each move, the bit of the button that made it. Then test it with
 --button 0x<bit>, or write it in BUTTON_BITS to use --button <number>.
 
@@ -50,7 +50,7 @@ UP, DOWN, BACK, FORWARD = 0x1, 0x2, 0x4, 0x8
 DIRECTIONS = 0xf
 # bit of each button in the input word. None = not measured yet: find it with --button any,
 # then write it here so that --button <number> works.
-BUTTON_BITS = {'1': None, '2': 0x8000, '3': None, '4': None}
+BUTTON_BITS = {'1': None, '2': 0x8000, '3': 0x1000, '4': None}   # 3: measured on Reina's f,n,d,df:3
 BUTTON_2 = BUTTON_BITS['2']
 ANY_BUTTON = 0xffffffff & ~DIRECTIONS          # every bit of the word but the directions
 
@@ -183,9 +183,12 @@ def parse_button(text):
 def show(word):
     d = word & DIRECTIONS
     dirs = ''.join(c for bit, c in ((UP, 'u'), (DOWN, 'd'), (BACK, 'b'), (FORWARD, 'f')) if d & bit) or 'n'
-    buttons = word & ~DIRECTIONS
-    out = dirs + ('+2' if buttons & BUTTON_2 else '')
-    rest = buttons & ~BUTTON_2
+    rest = word & ~DIRECTIONS
+    out = dirs
+    for name, bit in BUTTON_BITS.items():
+        if bit is not None and rest & bit:
+            out += '+' + name
+            rest &= ~bit
     return out + ('+%#x' % rest if rest else '')
 
 
