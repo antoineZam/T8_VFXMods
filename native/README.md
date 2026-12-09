@@ -4,19 +4,18 @@ Our own TEKKEN 8 mod for the Mishima sparks of [`mishima-pewgf`](../mishima-pewg
 without T8Mods**: one `MishimaSparks.asi` loaded by the Ultimate ASI Loader already in the game (`dinput8.dll`, MIT
 licence), with its own `MishimaSparks.ini` and `MishimaSparks.log`.
 
-**Status: milestone 3 of 5.** The `.asi` reads both fighters every frame on the game thread and, when a spark's
-electric starts, logs the decision T8Mods would take: spark on a perfect input (f, n or d, df+button on three frames
-in a row), or on every electric of a side with no input data (CPU / dummy). It changes one thing in the game: the
-fighters' class vtable gets our function in its `ProcessEvent` slot, which only reads and then calls the game's own.
-Nothing is called in the game and no effect is shown yet: `mishima-pewgf` (on T8Mods) stays the mod that shows the
-sparks.
+**Status: milestone 4 of 5.** The `.asi` shows the sparks itself: when a spark's electric starts on a perfect input
+(f, n or d, df+button on three frames in a row), or on every electric of a side with no input data (CPU / dummy), it
+attaches the Niagara effect to the fighter's socket, re-spawns it on the spark's timing and plays the sound.
+Settings in `MishimaSparks.ini`, applied when the file is saved. T8Mods can stay installed during the tests (its
+sparks are switched off in its `T8Mods.ini` to see ours alone); milestone 5 removes it.
 
 | Milestone | What | State |
 |---|---|---|
 | 1 | Toolchain; the `.asi` loads and writes its own log | passed in game (2026-12-09) |
 | 2 | Both fighters' move, frame and input read every frame, move changes logged (compared with `probe.py`) | passed in game (2026-12-09): 100 % of frames, 206/206 move changes as `probe.py`, perfect flags = T8Mods' 16 decisions |
-| 3 | 16-frame input history, perfect-input check, "spark here" decisions logged (compared with `T8Mods.log`) | built, awaiting the in-game test |
-| 4 | Niagara effect on the socket, sound, timing settings, colours, live ini reload | |
+| 3 | 16-frame input history, perfect-input check, "spark here" decisions logged (compared with `T8Mods.log`) | passed in game (2026-12-09): 16/16 decisions as T8Mods; sides from the actors' `PlayerNumber` |
+| 4 | Niagara effect on the socket, sound, timing settings, colours, live ini reload | built, awaiting the in-game test |
 | 5 | Alone (T8Mods uninstalled), package, installer, per-spark selection | |
 
 ## Build
@@ -31,21 +30,24 @@ build.bat test     -> also the tests below
 | `build\hook_test.exe` | the vtable-slot hook on a fake vtable: callback, original still called, second install refused, a faulting callback stopped |
 | `python tests\check_perfect.py` | the C++ perfect-input check against `mishima-pewgf/probe.py`'s `perfect_input()` on 30 000 histories, buttons 2 and 3 |
 | `build\decide_test.exe` | the spark decision: perfect or slow EWGF / EWGK, the other button, CPU / dummy side (no input data) |
+| `build\settings_test.exe` | `MishimaSparks.ini`: written with the defaults when missing, read back, values clamped, re-read after a change |
+| `build\schedule_test.exe` | when the effects appear: +1, +4, +7, +10, +13 frames with the defaults (T8Mods' 5 per spark), move ending early, once, until the move ends, max |
 
-## Test (milestone 3)
+## Test (milestone 4)
 1. Close TEKKEN 8 (and T8VFX).
-2. Copy `build\MishimaSparks.asi` into `...\steamapps\common\TEKKEN 8\Polaris\Binaries\Win64` (next to `T8Mods.asi`,
-   which stays installed: its `T8Mods.log` is the reference).
-3. Start TEKKEN 8, Practice (offline): a Mishima against a fighter of another class, perfect and slow EWGFs; then
-   Character Select from the Practice menu, another Mishima, again. Back to the menu, quit.
+2. Copy `build\MishimaSparks.asi` into `...\steamapps\common\TEKKEN 8\Polaris\Binaries\Win64`. If T8Mods is still
+   installed, set its six spark keys to 0 in `T8Mods.ini` (`kazuya_pewgf = 0`, …, `reina_pewgk = 0`) to see ours alone.
+3. Start TEKKEN 8 (the first start writes `MishimaSparks.ini`), Practice (offline) with a Mishima: perfect EWGFs →
+   the spark on the right fist with its sound; slow EWGFs → nothing. With Reina, perfect EWGKs → the spark on the left
+   foot. While playing, change `MishimaSparks.ini` and save (a colour, `_scale`, a spark `= 0`): the next spark
+   follows it.
 4. `MishimaSparks.log` (same folder; times in UTC as in `T8Mods.log`):
-   - `SIDES P1 = BP_Character_GRL_C_… (BP_Character_GRL_C), P2 = …, from …`: which fighter actor plays each side;
-   - `DECISION SPARK    kazuya_pewgf P1 frame … 1788 -> 1801: perfect f,n,df+2 | inputs …` /
-     `DECISION NO_SPARK … not a perfect input`, one per electric, to compare with T8Mods' `RULE_MOVE` + `RULE_EFFECT` /
-     `RULE_NOT_JUST_FRAME` at the same time; `DECISIONS …: spark n, no spark m` at the end of each match;
-   - `MOVE P1 frame …` on every move change, as `probe.py` shows them;
-   - diagnostics for the side mapping: `PLAYER_REF`, `ROOT_REF`, `CLASS_PROPS` / `ACTOR_PROP`, `MOTION_SHIFT`,
-     `MOTION_SHIFT_VOTES`.
+   - `SIDE P1 = BP_Character_ZBR_C_… (BP_Character_ZBR_C)`, `COMPONENTS P1 …: n skeletal meshes …; AkComponent …`;
+   - `DECISION SPARK|NO_SPARK <spark> P1 frame … : <reason> | inputs …` at each electric;
+   - `SPARK_SOCKET <spark> P1 R_Hand found on <mesh>` (once per fighter and socket), then
+     `SPARK_EFFECT <spark> P1 component=… socket=R_Hand color=blue scale=1.5 at +1` (+4, +7, +10, +13) and
+     `SPARK_SOUND <spark> P1 Play_SE_Just playing_id=…`, as T8Mods' `RULE_EFFECT` / `RULE_SOUND`;
+   - `SETTINGS re-read: …` when the ini is saved; `EFFECTS this match: n effects, n sounds` at the end of a match.
 
 Remove the `.asi` to switch the mod off.
 
@@ -80,16 +82,43 @@ Unreal objects; the fighters are actors of class `BP_Character_XXX_C`. `ProcessE
 (slot 77, shared by every fighter class): no code byte changes, and T8Mods' own hook inside `UObject::ProcessEvent`
 keeps working.
 
-**Which actor plays which side.** The player struct holds no direct pointer to its actor, and Practice keeps a third
-fighter actor alive. At each match the mod tries two independent ways and logs the result (`SIDES`): the Unreal
-objects each player struct points to, followed up their `Outer` chain to a fighter actor; and votes on which actor
-receives `PolarisCharacterActor:OnPlayerMotionShift` right after a side's move changed. Until the sides are known, a
-decision matches the rules on the classes of the fighter actors present (logged as such).
+**Which actor plays which side.** The player struct holds no pointer to its actor, and Practice keeps a third fighter
+actor alive (`BP_Character_DEK_C`). The fighter class has a reflected property `PlayerNumber`
+(`PolarisCharacterActor`, +0x7AC in this build, looked up by name): 0 on P1's actor, 1 on P2's, 2 on the extra one
+(checked against T8Mods' own P1 / P2 actors). The hook reads it on every actor that ticks, so a character change takes
+effect as soon as the new fighter ticks (an actor takes a side when the one holding it has not ticked for 200 ms).
+
+**The spark.** At the first spawn on a fighter, the mod picks, among its skeletal mesh components (found in
+`GUObjectArray` by their `Outer` and class), the one for which `SceneComponent:DoesSocketExist(R_Hand / L_Foot)` is
+true. Each effect is `NiagaraFunctionLibrary:SpawnSystemAttached(system, that mesh, socket, offset 0, keep relative
+offset, auto destroy)` then `SetRelativeScale3D(scale)`, called through `ProcessEvent` on the game thread with the
+parameter offsets read from reflection. The socket names are found in the name pool; the three effects are looked up
+by path and kept loaded (`AddToRoot`). The sound goes through the exe's Wwise export `AK::SoundEngine::PostEvent` on
+the fighter's `AkComponent` (its playing id is logged), else `AkGameplayStatics:PostEventByName` on the actor. A call
+that faults switches the effects off for the session (logged), the game goes on.
+
+## Settings (`MishimaSparks.ini`, applied when saved)
+Written with the defaults at the first start, same keys as `mishima-pewgf`'s `T8Mods.ini`. `<spark>` is
+`kazuya_pewgf`, `devil_jin_pewgf`, `reina_pewgf`, `reina_pewgk`, `heihachi_pewgf` or `jin_pewgf`.
+
+| Key | Default | |
+|---|---|---|
+| `enabled` | `1` | every spark on / off |
+| `<spark>` | `1` | on / off |
+| `<spark>_color` | `blue` (Devil Jin: `red`) | `blue`, `red` or `gold` |
+| `<spark>_scale` | `1.5` | 0.5 to 3 |
+| `<spark>_delay` | `1` | frames after the electric starts |
+| `<spark>_until_end` / `_duration` | `0` / `15` | until the move ends, or for N frames (1 to 120) |
+| `<spark>_every` | `3` | frames between two effects (0 = once, 2 to 10) |
+| `<spark>_max` | `20` | effects per move, 1 to 50 |
+| `sound` | `Play_SE_Just,Play_SE_Just` | Wwise events played when the first effect appears (empty = none) |
+| `effect_blue` / `_red` / `_gold` | the Niagara systems of `mishima-pewgf` | |
+| `log_moves` | `0` | every move change in the log (to compare with `probe.py`) |
 
 ## Files
 | File | What it is |
 |---|---|
-| `src/main.cpp` | Entry point: finds the game, hooks the fighters at each match, logs the spark decisions |
+| `src/main.cpp` | Entry point: finds the game, hooks the fighters, spark decisions, watch thread (matches, ini) |
 | `src/log.*` | The log file next to the `.asi` |
 | `src/mem.*` | PE sections, crash-proof reads, pattern scan |
 | `src/ue.*` | Unreal objects, names, reflection, `ProcessEvent` |
@@ -97,8 +126,10 @@ decision matches the rules on the classes of the fighter actors present (logged 
 | `src/hook.*` | `ProcessEvent` hook by vtable slot |
 | `src/track.*` | Per-frame reading: move changes, 16-frame input history, perfect-input check |
 | `src/rules.*` | The six sparks (fighter class, electric move, button, socket) and the spark decision |
-| `src/fighters.*` | The fighter actors, which one plays each side, the mapping diagnostics |
-| `tests/` | `static_scan.cpp`, `hook_test.cpp`, `perfect_test.cpp` + `check_perfect.py`, `decide_test.cpp` |
+| `src/fighters.*` | The fighter actors, which one plays each side (`PlayerNumber`), their components |
+| `src/effects.*` | The effect on the socket, its timing, the sound |
+| `src/settings.*` | `MishimaSparks.ini` |
+| `tests/` | `static_scan.cpp`, `hook_test.cpp`, `perfect_test.cpp` + `check_perfect.py`, `decide_test.cpp`, `settings_test.cpp`, `schedule_test.cpp` |
 
 ## Legal
 Nothing from T8VFX or T8Mods is used or shipped: they are only a behavioural reference (`T8Mods.log`). The Ultimate
