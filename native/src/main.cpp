@@ -114,7 +114,10 @@ void OnMoveChange(int side, uint32_t frame, uint32_t from, uint32_t to, const tr
     if (d.spark) effects::OnSpark(side, rules::Index(r), frame, to);
 }
 
-void OnNewFrame(int side, uint32_t frame, uint32_t move) { effects::OnFrame(side, frame, move); }
+void OnNewFrame(int side, uint32_t frame, uint32_t move) {
+    effects::OnFrame(side, frame, move);
+    if (side == 0) effects::GameTick();  // loads an effect that is not in memory, if one is waiting
+}
 
 track::Tracker g_tracker("MOVE", &OnMoveChange, &OnNewFrame);
 

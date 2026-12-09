@@ -3,15 +3,21 @@
 #include <vector>
 
 // MishimaSparks.ini, next to the .asi: one switch and the look of each spark (same keys as mishima-pewgf's
-// T8Mods.ini), the effects and the sound. Written with the defaults when missing; re-read when saved.
+// T8Mods.ini), the colours (each one a Niagara system of the game), the sound. Written with the defaults when
+// missing; re-read when saved.
 namespace ms::settings {
 
-enum Color { kBlue, kRed, kGold, kColors };
-extern const char* const kColorNames[kColors];
+// The colours every install has (more come from effect_<name> keys). Index = position in Settings::colors.
+enum BuiltInColor { kBlue, kRed, kGold, kPurple, kBlack, kBuiltInColors };
+
+struct Color {
+    std::string name;  // what <spark>_color names: lowercase letters, digits, _
+    std::string path;  // the Niagara system: /Game/.../NS_X.NS_X
+};
 
 struct Spark {
     bool on = true;
-    int color = kBlue;
+    int color = kBlue;       // index in Settings::colors
     float scale = 1.5f;      // 0.5 to 3
     int delay = 1;           // frames after the electric starts
     bool untilEnd = false;   // re-spawn until the move ends, else for `duration` frames
@@ -24,8 +30,9 @@ struct Settings {
     bool enabled = true;
     bool logMoves = false;               // every move change in the log (to compare with probe.py)
     std::vector<Spark> spark;            // one per rules::All() entry
-    std::string effect[kColors];         // Niagara system path per colour
+    std::vector<Color> colors;           // the built-in ones first, then the ini's own effect_<name>
     std::vector<std::string> sounds;     // Wwise events played when a spark's first effect appears
+    int ColorIndex(const std::string& name) const;  // -1 if no such colour (case-insensitive)
 };
 
 // The settings in force (never freed: a reload publishes a new copy). Any thread.

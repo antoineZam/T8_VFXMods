@@ -15,16 +15,31 @@
 
 namespace ms::settings {
 
-const char* const kColorNames[kColors] = {"blue", "red", "gold"};
+int Settings::ColorIndex(const std::string& name) const {
+    for (size_t i = 0; i < colors.size(); ++i)
+        if (_stricmp(colors[i].name.c_str(), name.c_str()) == 0) return static_cast<int>(i);
+    return -1;
+}
 
 namespace {
 
-const char* const kDefaultEffects[kColors] = {
-    "/Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22.ns_ef_cmnSpecialShot22",
-    "/Game/Effect/PolarisKGRwork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22_Red.ns_ef_cmnSpecialShot22_Red",
-    "/Game/Effect/PolarisV108Work/Common/NiagaraSystem/NS_EF_SpecialParticle03.NS_EF_SpecialParticle03",
+// blue / red / gold: the sparks of mishima-pewgf. purple / black: Reina's own lightning effects (the game has no
+// way to recolour a Niagara spark: see the Obsidian note on spark colours).
+const Color kBuiltIn[kBuiltInColors] = {
+    {"blue", "/Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22.ns_ef_cmnSpecialShot22"},
+    {"red", "/Game/Effect/PolarisKGRwork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22_Red.ns_ef_cmnSpecialShot22_Red"},
+    {"gold", "/Game/Effect/PolarisV108Work/Common/NiagaraSystem/NS_EF_SpecialParticle03.NS_EF_SpecialParticle03"},
+    {"purple", "/Game/Effect/Polariswork/Character/zbr/NiagaraSystem/NS_EF_Zbr_HandLightning01.NS_EF_Zbr_HandLightning01"},
+    {"black", "/Game/Effect/Polariswork/Character/zbr/NiagaraSystem/NS_EF_Zbr_lightnig01.NS_EF_Zbr_lightnig01"},
 };
 const char* const kDefaultSound = "Play_SE_Just,Play_SE_Just";
+
+bool ValidColorName(const std::string& n) {
+    if (n.empty() || n.size() > 32) return false;
+    for (char c : n)
+        if (!(islower(static_cast<unsigned char>(c)) || isdigit(static_cast<unsigned char>(c)) || c == '_')) return false;
+    return true;
+}
 
 std::atomic<const Settings*> g_current{nullptr};
 std::mutex g_mu;  // Load / ReloadIfChanged
@@ -39,7 +54,7 @@ Settings Defaults() {
         if (std::string(r.key) == "devil_jin_pewgf") sp.color = kRed;  // like his own spark
         s.spark.push_back(sp);
     }
-    for (int c = 0; c < kColors; ++c) s.effect[c] = kDefaultEffects[c];
+    s.colors.assign(kBuiltIn, kBuiltIn + kBuiltInColors);
     s.sounds = {"Play_SE_Just", "Play_SE_Just"};
     return s;
 }
@@ -54,7 +69,8 @@ std::string DefaultText(const Settings& d) {
          "; 1 = on / 0 = every spark off\n"
          "enabled = 1\n\n"
          "; ---------------- SPARKS ----------------\n"
-         "; <spark> = 1 on / 0 off ; _color = blue / red / gold ; _delay = frames after the electric starts ;\n"
+         "; <spark> = 1 on / 0 off ; _color = a colour below (blue, red, gold, purple, black, or your own) ;\n"
+         "; _delay = frames after the electric starts ;\n"
          "; _until_end 1 = until the move ends / 0 = _duration game frames (1-120) ; _scale 0.5-3 ;\n"
          "; _every = frames between two sparks (0 once, 2-10) ; _max = sparks per move (1-50)\n";
     const auto& all = rules::All();
@@ -65,7 +81,7 @@ std::string DefaultText(const Settings& d) {
         snprintf(scale, sizeof scale, "%g", s.scale);
         o << "; " << all[i].fighter << " - " << all[i].what << "\n"
           << k << " = " << (s.on ? 1 : 0) << "\n"
-          << k << "_color = " << kColorNames[s.color] << "\n"
+          << k << "_color = " << d.colors[s.color].name << "\n"
           << k << "_delay = " << s.delay << "\n"
           << k << "_until_end = " << (s.untilEnd ? 1 : 0) << "\n"
           << k << "_duration = " << s.duration << "\n"
@@ -77,9 +93,13 @@ std::string DefaultText(const Settings& d) {
          "; Wwise events played when a spark's first effect appears (comma-separated, empty = no sound)\n"
          "sound = "
       << kDefaultSound
-      << "\n"
-         "; Niagara system of each colour\n";
-    for (int c = 0; c < kColors; ++c) o << "effect_" << kColorNames[c] << " = " << d.effect[c] << "\n";
+      << "\n\n"
+         "; ---------------- COLOURS ----------------\n"
+         "; Each colour is a Niagara effect of the game (a spark cannot be recoloured: only other effects can be used).\n"
+         "; blue / red / gold = the sparks of mishima-pewgf; purple / black = Reina's own lightning effects.\n"
+         "; Add your own: effect_<name> = <effect path>, then <spark>_color = <name>. An effect that is not in memory\n"
+         "; is loaded by the game at the start of the next match (or when this file is saved), then kept loaded.\n";
+    for (const Color& c : d.colors) o << "effect_" << c.name << " = " << c.path << "\n";
     o << "\n; 1 = every move change in MishimaSparks.log (to compare with mishima-pewgf/probe.py)\n"
          "log_moves = 0\n";
     return o.str();
@@ -150,8 +170,23 @@ Settings Parse(const std::string& text, const Settings& previous, std::string& n
         while (std::getline(list, ev, ','))
             if (!Trim(ev).empty()) s.sounds.push_back(Trim(ev));
     }
-    for (int c = 0; c < kColors; ++c)
-        if (get(std::string("effect_") + kColorNames[c], v) && !v.empty()) s.effect[c] = v;
+    // Colours: effect_<name> = <path> changes a built-in one or adds one.
+    for (const auto& [key, value] : kv) {
+        if (key.rfind("effect_", 0) != 0) continue;
+        std::string n = key.substr(7);
+        if (!ValidColorName(n) || value.empty() || value[0] != '/') {
+            notes += " " + key + " = " + value + ": a colour needs a name of lowercase letters, digits, _ and an effect "
+                     "path starting with /Game/, ignored;";
+            continue;
+        }
+        int idx = s.ColorIndex(n);
+        if (idx >= 0)
+            s.colors[idx].path = value;
+        else
+            s.colors.push_back({n, value});
+    }
+    std::string names;
+    for (const Color& c : s.colors) names += (names.empty() ? "" : ", ") + c.name;
     const auto& all = rules::All();
     for (size_t i = 0; i < all.size(); ++i) {
         Spark& sp = s.spark[i];
@@ -159,14 +194,15 @@ Settings Parse(const std::string& text, const Settings& previous, std::string& n
         std::string k = all[i].key;
         if (get(k, v)) sp.on = IntKey(k, v, 0, 1, was.on, notes) != 0;
         if (get(k + "_color", v)) {
-            int found = -1;
-            for (int c = 0; c < kColors; ++c)
-                if (_stricmp(v.c_str(), kColorNames[c]) == 0) found = c;
+            int found = s.ColorIndex(v);
             if (found >= 0) {
                 sp.color = found;
             } else {
-                sp.color = was.color;
-                notes += " " + k + "_color = " + v + ": unknown colour (blue, red or gold), " + kColorNames[was.color] +
+                // the colour in force, by name (it may have moved, or be gone if its effect_ line was removed)
+                const std::string& keep = previous.colors[was.color].name;
+                int kept = s.ColorIndex(keep);
+                sp.color = kept >= 0 ? kept : sp.color;
+                notes += " " + k + "_color = " + v + ": unknown colour (" + names + "), " + s.colors[sp.color].name +
                          " kept;";
             }
         }
@@ -194,11 +230,13 @@ std::string Summary(const Settings& s) {
         const Spark& sp = s.spark[i];
         char b[160];
         snprintf(b, sizeof b, "; %s %s %s x%g delay %d %s every %d max %d", all[i].key, sp.on ? "on" : "OFF",
-                 kColorNames[sp.color], sp.scale, sp.delay,
+                 s.colors[sp.color].name.c_str(), sp.scale, sp.delay,
                  sp.untilEnd ? "until the move ends" : ("for " + std::to_string(sp.duration) + "f").c_str(), sp.every,
                  sp.max);
         out += b;
     }
+    out += "; colours";
+    for (size_t c = 0; c < s.colors.size(); ++c) out += (c ? ", " : " ") + s.colors[c].name;
     out += "; sound";
     for (const std::string& e : s.sounds) out += " " + e;
     if (s.sounds.empty()) out += " none";

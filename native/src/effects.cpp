@@ -5,6 +5,10 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <set>
 #include <vector>
 
 #include "fighters.h"
@@ -32,7 +36,23 @@ using PostEventFn = uint32_t (*)(const char* event, uint64_t gameObject, uint32_
                                  uint32_t externals, void* externalSources, uint32_t playingId);
 PostEventFn g_postEvent;
 std::atomic<bool> g_ready{false}, g_disabled{false};
-std::atomic<uintptr_t> g_system[settings::kColors];
+// Loading an effect that is not in memory: KismetSystemLibrary's MakeSoftObjectPath -> Conv_SoftObjPathToSoftObjRef
+// -> LoadAsset_Blocking, on the game thread.
+uintptr_t g_kslCdo, g_makePath, g_toSoftRef, g_loadAsset, g_niagaraSystemClass;
+int o_mpString, o_mpRet, o_csPath, o_csRet, o_laAsset, o_laRet;
+std::atomic<bool> g_canLoad{false};
+
+// The colours' Niagara systems by path (watch thread finds, game thread loads and reads).
+std::mutex g_sysMu;
+std::map<std::string, uintptr_t> g_systems;
+std::deque<std::string> g_toLoad;   // paths the game thread loads, one per frame
+std::set<std::string> g_loadFailed; // not tried again until the path changes in the ini
+
+uintptr_t SystemFor(const std::string& path) {
+    std::lock_guard<std::mutex> lock(g_sysMu);
+    auto it = g_systems.find(path);
+    return it == g_systems.end() ? 0 : it->second;
+}
 
 // Game thread only.
 struct Active {
@@ -110,11 +130,13 @@ uintptr_t SocketComponent(int side, int rule) {
     return 0;
 }
 
-uintptr_t Spawn(int side, int rule, const settings::Spark& sp, uint32_t at) {
+uintptr_t Spawn(int side, int rule, const settings::Settings& s, const settings::Spark& sp, uint32_t at) {
     const rules::Rule& r = rules::All()[rule];
-    uintptr_t system = g_system[sp.color];
+    const settings::Color& color = s.colors[sp.color];
+    uintptr_t system = SystemFor(color.path);
     if (!system) {
-        WarnOnce(1, "SPARK_EFFECT the %s effect is not loaded in the game (no effect)", settings::kColorNames[sp.color]);
+        Log("SPARK_EFFECT %s P%d: the %s effect is not in memory (yet): no spark this time (%s)", r.key, side + 1,
+            color.name.c_str(), color.path.c_str());
         return 0;
     }
     uintptr_t mesh = SocketComponent(side, rule);
@@ -144,8 +166,27 @@ uintptr_t Spawn(int side, int rule, const settings::Spark& sp, uint32_t at) {
     }
     ++g_effects;
     Log("SPARK_EFFECT %s P%d component=%#llx socket=%s color=%s scale=%g at +%u", r.key, side + 1,
-        static_cast<unsigned long long>(comp), r.socket, settings::kColorNames[sp.color], sp.scale, at);
+        static_cast<unsigned long long>(comp), r.socket, color.name.c_str(), sp.scale, at);
     return comp;
+}
+
+// Game thread: LoadAsset_Blocking on a soft reference built from the path. 0 if it cannot be loaded.
+uintptr_t LoadSystem(const std::string& path) {
+    std::wstring w(path.begin(), path.end());
+    struct FString {
+        const wchar_t* data;
+        int32_t num, max;
+    } str{w.c_str(), static_cast<int32_t>(w.size() + 1), static_cast<int32_t>(w.size() + 1)};
+    alignas(16) uint8_t a[kParms] = {}, b[kParms] = {}, c[kParms] = {};
+    memcpy(a + o_mpString, &str, sizeof str);
+    if (!CallGame(g_kslCdo, g_makePath, a, "MakeSoftObjectPath")) return 0;
+    memcpy(b + o_csPath, a + o_mpRet, o_csRet - o_csPath);  // FSoftObjectPath, as the function returned it
+    if (!CallGame(g_kslCdo, g_toSoftRef, b, "Conv_SoftObjPathToSoftObjRef")) return 0;
+    memcpy(c + o_laAsset, b + o_csRet, o_laRet - o_laAsset);  // TSoftObjectPtr
+    if (!CallGame(g_kslCdo, g_loadAsset, c, "LoadAsset_Blocking")) return 0;
+    uintptr_t obj;
+    memcpy(&obj, c + o_laRet, 8);
+    return obj;
 }
 
 void PlaySounds(int side, int rule, const settings::Settings& s) {
@@ -190,6 +231,11 @@ bool Init(std::string& report) {
         "/Script/AkAudio.AkGameplayStatics:PostEventByName",
         "/Script/Niagara.Default__NiagaraFunctionLibrary",
         "/Script/AkAudio.Default__AkGameplayStatics",
+        "/Script/Engine.KismetSystemLibrary:MakeSoftObjectPath",
+        "/Script/Engine.KismetSystemLibrary:Conv_SoftObjPathToSoftObjRef",
+        "/Script/Engine.KismetSystemLibrary:LoadAsset_Blocking",
+        "/Script/Engine.Default__KismetSystemLibrary",
+        "/Script/Niagara.NiagaraSystem",
     });
     g_spawn = f[0];
     g_socketExists = f[1];
@@ -197,6 +243,11 @@ bool Init(std::string& report) {
     g_postByName = f[3];
     g_niagaraCdo = f[4];
     g_akCdo = f[5];
+    g_makePath = f[6];
+    g_toSoftRef = f[7];
+    g_loadAsset = f[8];
+    g_kslCdo = f[9];
+    g_niagaraSystemClass = f[10];
     if (!ue::E.fieldName) {
         report = "the FField layout is not known yet (parameters cannot be read)";
         return false;
@@ -220,6 +271,18 @@ bool Init(std::string& report) {
     if (!scaleOk) g_setScale = 0;
     bool pbnOk = g_postByName && g_akCdo && o_pbnName >= 0 && o_pbnActor >= 0 && o_pbnStop >= 0;
     if (!pbnOk) g_postByName = 0;
+    o_mpString = ue::ParamOffset(g_makePath, "PathString");
+    o_mpRet = ue::ParamOffset(g_makePath, "ReturnValue");
+    o_csPath = ue::ParamOffset(g_toSoftRef, "SoftObjectPath");
+    o_csRet = ue::ParamOffset(g_toSoftRef, "ReturnValue");
+    o_laAsset = ue::ParamOffset(g_loadAsset, "Asset");
+    o_laRet = ue::ParamOffset(g_loadAsset, "ReturnValue");
+    // FSoftObjectPath and TSoftObjectPtr are copied from one call's return value to the next call's parameter.
+    int pathSize = o_csRet - o_csPath, refSize = o_laRet - o_laAsset;
+    bool loadOk = g_kslCdo && g_makePath && g_toSoftRef && g_loadAsset && g_niagaraSystemClass && o_mpString >= 0 &&
+                  o_mpRet >= 0 && o_csPath >= 0 && o_laAsset >= 0 && pathSize > 0 && pathSize <= 0x40 && refSize > 0 &&
+                  refSize <= 0x60 && o_mpRet + pathSize <= kParms && o_csRet + refSize <= kParms && o_laRet + 8 <= kParms;
+    g_canLoad = loadOk;
 
     std::string sockets;
     const auto& all = rules::All();
@@ -234,9 +297,10 @@ bool Init(std::string& report) {
     char b[400];
     snprintf(b, sizeof b,
              "SpawnSystemAttached %s, DoesSocketExist %s, SetRelativeScale3D %s, PostEventByName %s, Wwise PostEvent "
-             "export %s; socket names:%s",
+             "export %s, effect loading %s; socket names:%s",
              spawnOk ? "ok" : "MISSING", socketOk ? "ok" : "MISSING", scaleOk ? "ok" : "missing (scale 1)",
-             pbnOk ? "ok" : "missing", g_postEvent ? "ok" : "missing", sockets.c_str());
+             pbnOk ? "ok" : "missing", g_postEvent ? "ok" : "missing", loadOk ? "ok" : "missing (in-memory effects only)",
+             sockets.c_str());
     report = b;
     bool ok = spawnOk && socketOk;
     g_ready = ok;
@@ -245,15 +309,62 @@ bool Init(std::string& report) {
 
 void ResolveSystems() {
     const settings::Settings& s = settings::Current();
-    std::vector<std::string> paths(s.effect, s.effect + settings::kColors);
+    std::vector<std::string> paths;
+    for (const settings::Color& c : s.colors) paths.push_back(c.path);
     std::vector<uintptr_t> found = ue::FindObjects(paths);
-    for (int c = 0; c < settings::kColors; ++c) {
-        uintptr_t prev = g_system[c].exchange(found[c]);
-        if (found[c] && !(ue::ItemFlags(found[c]) & ue::kRootSet)) ue::AddToRoot(found[c]);
-        if (found[c] != prev)
-            Log("EFFECT %s = %s %s", settings::kColorNames[c], found[c] ? "loaded, kept loaded:" : "NOT LOADED:",
-                paths[c].c_str());
+    std::vector<bool> used(paths.size(), false);  // only the colours a spark that is on uses get loaded
+    for (const settings::Spark& sp : s.spark)
+        if (s.enabled && sp.on) used[sp.color] = true;
+    std::lock_guard<std::mutex> lock(g_sysMu);
+    for (size_t i = 0; i < paths.size(); ++i) {
+        const std::string& name = s.colors[i].name;
+        if (!found[i] && !used[i]) continue;
+        uintptr_t& known = g_systems[paths[i]];
+        if (found[i]) {
+            if (!(ue::ItemFlags(found[i]) & ue::kRootSet)) ue::AddToRoot(found[i]);
+            if (known != found[i]) Log("EFFECT %s = in memory, kept loaded: %s", name.c_str(), paths[i].c_str());
+            known = found[i];
+        } else if (!ue::IsLiveObject(known)) {
+            known = 0;
+            bool queued = false;
+            for (const std::string& q : g_toLoad) queued |= q == paths[i];
+            if (g_loadFailed.count(paths[i])) {
+                Log("EFFECT %s = could not be loaded earlier, not tried again: %s", name.c_str(), paths[i].c_str());
+            } else if (!queued && g_canLoad) {
+                g_toLoad.push_back(paths[i]);
+                Log("EFFECT %s = not in memory: the game loads it at the next frame: %s", name.c_str(), paths[i].c_str());
+            } else if (!g_canLoad) {
+                Log("EFFECT %s = NOT IN MEMORY and no way to load it: %s", name.c_str(), paths[i].c_str());
+            }
+        }
     }
+}
+
+void GameTick() {
+    if (!g_canLoad || g_disabled) return;
+    std::string path;
+    {
+        std::lock_guard<std::mutex> lock(g_sysMu);
+        if (g_toLoad.empty()) return;
+        path = g_toLoad.front();
+        g_toLoad.pop_front();
+    }
+    ULONGLONG t0 = GetTickCount64();
+    uintptr_t obj = LoadSystem(path);
+    bool ok = obj && ue::IsLiveObject(obj) && ue::IsA(obj, g_niagaraSystemClass);
+    if (ok && !(ue::ItemFlags(obj) & ue::kRootSet)) ue::AddToRoot(obj);
+    {
+        std::lock_guard<std::mutex> lock(g_sysMu);
+        if (ok)
+            g_systems[path] = obj;
+        else
+            g_loadFailed.insert(path);
+    }
+    if (ok)
+        Log("EFFECT_LOADED in %llu ms, kept loaded: %s", static_cast<unsigned long long>(GetTickCount64() - t0),
+            path.c_str());
+    else
+        Log("EFFECT_LOAD_FAILED %s: %s", obj ? "not a Niagara system" : "the game found no such asset", path.c_str());
 }
 
 void OnSpark(int side, int rule, uint32_t frame, uint32_t move) {
@@ -286,7 +397,7 @@ void OnFrame(int side, uint32_t frame, uint32_t move) {
         a.rule = -1;
         return;
     }
-    if (!Spawn(side, a.rule, sp, d)) {
+    if (!Spawn(side, a.rule, s, sp, d)) {
         a.rule = -1;
         return;
     }

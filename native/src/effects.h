@@ -10,8 +10,11 @@ namespace ms::effects {
 
 // Watch thread, at the first match: the reflected functions and objects, the socket names, the Wwise export.
 bool Init(std::string& report);
-// Watch thread: (re)finds the colours' Niagara systems after a match starts or the ini changed, keeps them loaded.
+// Watch thread: (re)finds the colours' Niagara systems after a match starts or the ini changed, keeps them loaded;
+// the ones not in memory are queued for GameTick.
 void ResolveSystems();
+// Game thread, once per frame: loads one queued effect (LoadAsset_Blocking), keeps it loaded.
+void GameTick();
 
 // Game thread: a spark was decided for `rule` when `side`'s move `move` started on `frame`.
 void OnSpark(int side, int rule, uint32_t frame, uint32_t move);
