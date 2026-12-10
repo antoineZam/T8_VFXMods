@@ -1,0 +1,12 @@
+Ultimate ASI Loader 9.7.0 (x64) by ThirteenAG - MIT licence (LICENSE.txt)
+https://github.com/ThirteenAG/Ultimate-ASI-Loader
+
+dinput8.dll comes unchanged from the official release asset
+  https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases/download/v9.7.0/Ultimate-ASI-Loader_x64.zip
+  (365877 bytes, sha256 b8869c053e154b233033811a3a5796477671e311fcdb3ff37da71b11c96bc093, downloaded 2026-12-10)
+dinput8.dll: 1178624 bytes, sha256 6203c5a0ba1f8c5c77c7c12c33be178a5057063ef1da265eb0a546495c6e6a4e
+  (the same file as the dinput8.dll MishimaSparks was tested with in TEKKEN 8)
+LICENSE.txt: the licence file of the repository at tag v9.7.0
+
+It loads MishimaSparks.asi into TEKKEN 8. MishimaSparks ships it in its release zip (native/package.ps1), with this
+licence and credit in THIRD_PARTY_NOTICES.txt.
