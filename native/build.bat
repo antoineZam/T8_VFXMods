@@ -4,7 +4,8 @@ rem   build.bat        the mod
 rem   build.bat test   also the tests: build\static_scan.exe (the load-time pattern scans on the game exe on disk),
 rem                    build\hook_test.exe (the vtable hook), build\perfect_test.exe (run by tests\check_perfect.py),
 rem                    build\decide_test.exe (the spark decision), build\settings_test.exe (MishimaSparks.ini),
-rem                    build\schedule_test.exe (when the effects appear)
+rem                    build\schedule_test.exe (when the effects appear), build\rollback_test.exe (rollbacks),
+rem                    build\datacheck_test.exe (the player data check of the safe mode)
 setlocal
 cd /d "%~dp0"
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -36,4 +37,6 @@ cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\schedule_test.cpp src\effects.
    /Fe:build\schedule_test.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
 cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\rollback_test.cpp src\track.cpp src\mem.cpp src\log.cpp ^
    /Fe:build\rollback_test.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
+cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\datacheck_test.cpp src\track.cpp src\mem.cpp src\log.cpp ^
+   /Fe:build\datacheck_test.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
 echo built the tests in %CD%\build

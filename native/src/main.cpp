@@ -74,6 +74,9 @@ void LogGameAndLoaders() {
 }
 
 std::atomic<bool> g_t8mods{false};  // T8VFX's T8Mods is loaded too
+// Safe mode: on a TEKKEN build this version was not made on, no effect until the player data looks right.
+std::atomic<bool> g_effectsAllowed{false};
+bool g_knownBuild = false;
 
 // T8VFX installs T8Mods as T8Mods.asi (with an ASI loader) or as dsound.dll next to the game exe, with its
 // T8Mods.rules / T8Mods.ini beside it (the system's dsound.dll lives elsewhere).
@@ -138,14 +141,17 @@ void OnMoveChange(int side, uint32_t frame, uint32_t from, uint32_t to, const tr
     last = {true, frame, to, d.spark};
     if (!replay) ++g_decisions[rules::Index(r)][d.spark ? 0 : 1];
     bool leftToT8Mods = d.spark && r->t8vfxHasIt && g_t8mods && settings::Current().t8vfxKeeps;
+    bool safeMode = d.spark && !g_effectsAllowed;
     Log("DECISION %s %s P%d frame %u %u -> %u: %s%s | inputs, newest first: %s%s", d.spark ? "SPARK   " : "NO_SPARK",
         r->key, side + 1, frame, from, to,
         d.noInputData ? "no input data (CPU or dummy)"
         : d.pressed   ? (r->button == track::BUTTON_3 ? "perfect f,n,df+3" : "perfect f,n,df+2")
                       : "not a perfect input",
         replay ? " (changed after a rollback)" : "", Inputs(h, 6).c_str(),
-        leftToT8Mods ? " | left to T8Mods (its own spark)" : "");
-    if (d.spark && !leftToT8Mods)
+        leftToT8Mods ? " | left to T8Mods (its own spark)"
+        : safeMode   ? " | SAFE MODE: no effect on this TEKKEN build until the player data is checked"
+                     : "");
+    if (d.spark && !leftToT8Mods && !safeMode)
         effects::OnSpark(side, rules::Index(r), frame, to);
     else if (replay)
         effects::Cancel(side);
@@ -207,9 +213,31 @@ void LogDecisions() {
     if (int r = g_replayedDecisions.exchange(0)) Log("DECISIONS %d electric(s) played again after a rollback, decided once", r);
 }
 
+// The player data check, once it has enough frames: on a known build it is only logged; on an unknown one the
+// effects wait for it (and stay off if the data does not look right).
+void JudgePlayerData() {
+    static bool judged = false;
+    if (judged) return;
+    track::DataCheck c = g_tracker.Check();
+    track::DataVerdict v = track::Judge(c);
+    if (v == track::DataVerdict::NotYet) return;
+    judged = true;
+    bool good = v == track::DataVerdict::Good;
+    if (g_knownBuild)
+        Log("DATA_CHECK %s: %s", good ? "the player data looks right" : "UNEXPECTED on this known build (effects stay on)",
+            track::Describe(c).c_str());
+    else if (good) {
+        g_effectsAllowed = true;
+        Log("DATA_CHECK the player data looks right on this TEKKEN build: effects on (%s)", track::Describe(c).c_str());
+    } else
+        Log("SAFE_MODE the player data does not look right on this TEKKEN build (%s): no effect until MishimaSparks is "
+            "updated for it; decisions are still logged", track::Describe(c).c_str());
+}
+
 void WatchMatches() {
     bool inMatch = false, active = false, first = true;
     for (;;) {
+        JudgePlayerData();
         std::string r;
         if (settings::ReloadIfChanged(r)) {
             Log("SETTINGS %s", r.c_str());
@@ -250,6 +278,11 @@ DWORD WINAPI MainThread(LPVOID) {
         return 0;
     }
     LogGameAndLoaders();
+    g_knownBuild = *game::BuildName(g_exe) != 0;
+    g_effectsAllowed = g_knownBuild;
+    if (!g_knownBuild)
+        Log("SAFE_MODE this TEKKEN 8 build is not one this version was made on: sparks wait until the player data is "
+            "checked in the first match (a few seconds of play)");
     std::string r;
     settings::Load(ModDir() + ModStem() + L".ini", r);
     Log("SETTINGS %s", r.c_str());

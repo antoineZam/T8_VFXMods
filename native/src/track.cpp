@@ -56,6 +56,31 @@ std::string Show(uint32_t word) {
     return out;
 }
 
+DataVerdict Judge(const DataCheck& c) {
+    if (c.steps < 600 || c.changes < 20 || c.steady < 300) return DataVerdict::NotYet;
+    bool good = c.stepsByOne * 10 >= c.steps * 9 && c.changesFresh * 10 >= c.changes * 8 &&
+                c.steadyCounting * 10 >= c.steady * 8;
+    return good ? DataVerdict::Good : DataVerdict::Bad;
+}
+
+std::string Describe(const DataCheck& c) {
+    auto pct = [](uint64_t a, uint64_t b) { return b ? 100.0 * a / b : 0.0; };
+    char b[200];
+    snprintf(b, sizeof b, "frame +1 on %.1f%% of %llu steps, move frame 1-2 on %.1f%% of %llu move changes, "
+             "move frame +1 on %.1f%% of %llu frames in a move", pct(c.stepsByOne, c.steps),
+             static_cast<unsigned long long>(c.steps), pct(c.changesFresh, c.changes),
+             static_cast<unsigned long long>(c.changes), pct(c.steadyCounting, c.steady),
+             static_cast<unsigned long long>(c.steady));
+    return b;
+}
+
+DataCheck Tracker::Check() const {
+    DataCheck c;
+    c.steps = steps_, c.stepsByOne = stepsByOne_, c.changes = changes_, c.changesFresh = changesFresh_;
+    c.steady = steady_, c.steadyCounting = steadyCounting_;
+    return c;
+}
+
 void Tracker::ResetSide(Side& s, uintptr_t player, bool stats) {
     if (stats) {
         s.frames = s.skips = s.moves = s.rollbacks = s.rounds = s.spanBefore = 0;
@@ -67,7 +92,7 @@ void Tracker::ResetSide(Side& s, uintptr_t player, bool stats) {
     }
     s.firstFrame = s.lastFrame = 0;
     s.player = player;
-    s.frame = s.move = 0;
+    s.frame = s.move = s.moveFrame = 0;
     s.seen = false;
     s.hist.Clear();
     memset(s.frameAt, 0, sizeof s.frameAt);
@@ -81,8 +106,9 @@ bool Tracker::Sample(const uintptr_t players[2], const game::Offsets& o) {
         Side& s = side_[side];
         uintptr_t p = players[side];
         if (p != s.player) ResetSide(s, p, false);
-        uint32_t frame, move, input;
+        uint32_t frame, move, input, moveFrame = 0;
         if (!Rd(p + o.frame, frame) || !Rd(p + o.move, move) || !Rd(p + o.input, input) || frame == 0) continue;
+        Rd(p + o.moveFrame, moveFrame);
         if (s.seen && frame == s.frame) continue;
         if (s.seen && frame < s.frame) {
             uint32_t back = s.frame - frame;
@@ -106,6 +132,17 @@ bool Tracker::Sample(const uintptr_t players[2], const game::Offsets& o) {
             ++s.skips;
             if (gap > s.maxGap) s.maxGap = gap;
         }
+        if (s.seen) {  // the player data check
+            ++steps_;
+            if (gap == 1) stepsByOne_ += 1;
+            if (move != s.move) {
+                ++changes_;
+                if (moveFrame == 1 || moveFrame == 2) changesFresh_ += 1;
+            } else if (gap == 1) {
+                ++steady_;
+                if (moveFrame == s.moveFrame + 1) steadyCounting_ += 1;
+            }
+        }
         s.hist.Push(input);
         ++s.frames;
         if (!s.firstFrame) s.firstFrame = frame;
@@ -114,6 +151,7 @@ bool Tracker::Sample(const uintptr_t players[2], const game::Offsets& o) {
         uint32_t from = s.move;
         s.frame = frame;
         s.move = move;
+        s.moveFrame = moveFrame;
         s.moveAt[frame % 32] = move;
         s.frameAt[frame % 32] = frame;
         s.seen = true;
