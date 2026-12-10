@@ -99,6 +99,10 @@ std::string DefaultText(const Settings& d) {
          "sound = "
       << kDefaultSound
       << "\n\n"
+         "; ---------------- WITH T8VFX ----------------\n"
+         "; If T8VFX (its T8Mods) is in the game too, it shows its own spark on Kazuya's and Devil Jin's EWGF:\n"
+         "; 1 = leave those two to it (no double spark) / 0 = show ours as well\n"
+         "t8vfx_keeps_kazuya_devil_jin = 1\n\n"
          "; 1 = every move change in MishimaSparks.log (to compare with mishima-pewgf/probe.py)\n"
          "log_moves = 0\n";
     return o.str();
@@ -162,6 +166,8 @@ Settings Parse(const std::string& text, const Settings& previous, std::string& n
     std::string v;
     if (get("enabled", v)) s.enabled = IntKey("enabled", v, 0, 1, previous.enabled, notes) != 0;
     if (get("log_moves", v)) s.logMoves = IntKey("log_moves", v, 0, 1, previous.logMoves, notes) != 0;
+    if (get("t8vfx_keeps_kazuya_devil_jin", v))
+        s.t8vfxKeeps = IntKey("t8vfx_keeps_kazuya_devil_jin", v, 0, 1, previous.t8vfxKeeps, notes) != 0;
     if (get("sound", v)) {
         s.sounds.clear();
         std::istringstream list(v);
@@ -280,6 +286,7 @@ std::string Summary(const Settings& s) {
     out += "; sound";
     for (const std::string& e : s.sounds) out += " " + e;
     if (s.sounds.empty()) out += " none";
+    out += s.t8vfxKeeps ? "; with T8Mods: Kazuya and Devil Jin left to it" : "; with T8Mods: ours on Kazuya and Devil Jin too";
     return out;
 }
 

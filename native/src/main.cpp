@@ -73,12 +73,28 @@ void LogGameAndLoaders() {
     Log("SELF %s", ModulePath(g_self).c_str());
 }
 
-void LogT8Mods() {
+std::atomic<bool> g_t8mods{false};  // T8VFX's T8Mods is loaded too
+
+// T8VFX installs T8Mods as T8Mods.asi (with an ASI loader) or as dsound.dll next to the game exe, with its
+// T8Mods.rules / T8Mods.ini beside it (the system's dsound.dll lives elsewhere).
+void FindT8Mods() {
     HMODULE t8 = GetModuleHandleW(L"T8Mods.asi");
-    if (!t8) t8 = GetModuleHandleW(L"dsound.dll");
-    if (t8 && ModulePath(t8).find("T8Mods") != std::string::npos)
-        Log("T8MODS loaded too (%s): both mods show their sparks; switch its rules off in T8Mods.ini to see ours alone",
-            ModulePath(t8).c_str());
+    if (!t8) {
+        HMODULE ds = GetModuleHandleW(L"dsound.dll");
+        wchar_t p[MAX_PATH] = {};
+        if (ds && GetModuleFileNameW(ds, p, MAX_PATH)) {
+            std::wstring dir(p);
+            dir.resize(dir.find_last_of(L"\\/") + 1);
+            if (GetFileAttributesW((dir + L"T8Mods.rules").c_str()) != INVALID_FILE_ATTRIBUTES ||
+                GetFileAttributesW((dir + L"T8Mods.ini").c_str()) != INVALID_FILE_ATTRIBUTES)
+                t8 = ds;
+        }
+    }
+    g_t8mods = t8 != nullptr;
+    if (t8)
+        Log("T8MODS loaded too (%s): it shows its own spark on Kazuya and Devil Jin; %s", ModulePath(t8).c_str(),
+            settings::Current().t8vfxKeeps ? "those two are left to it (t8vfx_keeps_kazuya_devil_jin = 1)"
+                                           : "ours show too (t8vfx_keeps_kazuya_devil_jin = 0)");
     else
         Log("T8MODS not loaded");
 }
@@ -121,13 +137,15 @@ void OnMoveChange(int side, uint32_t frame, uint32_t from, uint32_t to, const tr
     }
     last = {true, frame, to, d.spark};
     if (!replay) ++g_decisions[rules::Index(r)][d.spark ? 0 : 1];
-    Log("DECISION %s %s P%d frame %u %u -> %u: %s%s | inputs, newest first: %s", d.spark ? "SPARK   " : "NO_SPARK",
+    bool leftToT8Mods = d.spark && r->t8vfxHasIt && g_t8mods && settings::Current().t8vfxKeeps;
+    Log("DECISION %s %s P%d frame %u %u -> %u: %s%s | inputs, newest first: %s%s", d.spark ? "SPARK   " : "NO_SPARK",
         r->key, side + 1, frame, from, to,
         d.noInputData ? "no input data (CPU or dummy)"
         : d.pressed   ? (r->button == track::BUTTON_3 ? "perfect f,n,df+3" : "perfect f,n,df+2")
                       : "not a perfect input",
-        replay ? " (changed after a rollback)" : "", Inputs(h, 6).c_str());
-    if (d.spark)
+        replay ? " (changed after a rollback)" : "", Inputs(h, 6).c_str(),
+        leftToT8Mods ? " | left to T8Mods (its own spark)" : "");
+    if (d.spark && !leftToT8Mods)
         effects::OnSpark(side, rules::Index(r), frame, to);
     else if (replay)
         effects::Cancel(side);
@@ -206,7 +224,7 @@ void WatchMatches() {
         if (now && !inMatch) Log("MATCH_FOUND root=%#llx (loading)", U(RdOr<uintptr_t>(g_rootStorage, 0)));
         if (running && !active) {
             Log("MATCH_RUNNING frame=%u", RdOr<uint32_t>(players[0] + g_off.frame, 0));
-            if (first) LogT8Mods();
+            if (first) FindT8Mods();
             Sleep(500);  // fighters finish spawning
             SetupMatch(first);
             first = false;

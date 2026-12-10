@@ -38,6 +38,7 @@ struct Spark {
 struct Settings {
     bool enabled = true;
     bool logMoves = false;               // every move change in the log (to compare with probe.py)
+    bool t8vfxKeeps = true;              // T8Mods loaded too: Kazuya's and Devil Jin's sparks are left to it
     std::vector<Spark> spark;            // one per rules::All() entry
     std::vector<Color> colors;           // the built-in ones first, then the ini's own effect_<name>
     std::vector<std::string> sounds;     // Wwise events played when a spark's first effect appears
