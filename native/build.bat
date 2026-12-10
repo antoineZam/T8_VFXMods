@@ -6,6 +6,8 @@ rem                    build\hook_test.exe (the vtable hook), build\perfect_test
 rem                    build\decide_test.exe (the spark decision), build\settings_test.exe (MishimaSparks.ini),
 rem                    build\schedule_test.exe (when the effects appear), build\rollback_test.exe (rollbacks),
 rem                    build\datacheck_test.exe (the player data check of the safe mode)
+rem   build.bat package  the mod and the tests, then package.ps1: runs the tests and makes the release zip
+rem                      dist\MishimaSparks-<version>.zip (with build\default_ini.exe writing its MishimaSparks.ini)
 setlocal
 cd /d "%~dp0"
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -21,7 +23,10 @@ rc /nologo /fo build\obj\MishimaSparks.res src\MishimaSparks.rc || exit /b 1
 cl %CFLAGS% /Fo:build\obj\ /Fd:build\obj\ src\*.cpp build\obj\MishimaSparks.res /LD /Fe:build\MishimaSparks.asi ^
    /link /INCREMENTAL:NO /DEBUG /OPT:REF /OPT:ICF /PDB:build\MishimaSparks.pdb kernel32.lib version.lib || exit /b 1
 echo built %CD%\build\MishimaSparks.asi
-if /i not "%~1"=="test" exit /b 0
+if /i "%~1"=="test" goto tests
+if /i "%~1"=="package" goto tests
+exit /b 0
+:tests
 if not exist build\test mkdir build\test
 cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\static_scan.cpp src\mem.cpp src\ue.cpp src\game.cpp ^
    /Fe:build\static_scan.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
@@ -41,3 +46,7 @@ cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\rollback_test.cpp src\track.cp
 cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tests\datacheck_test.cpp src\track.cpp src\mem.cpp src\log.cpp ^
    /Fe:build\datacheck_test.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
 echo built the tests in %CD%\build
+if /i not "%~1"=="package" exit /b 0
+cl %CFLAGS% /Fo:build\test\ /Fd:build\test\ tools\default_ini.cpp src\settings.cpp src\rules.cpp src\track.cpp ^
+   src\mem.cpp src\log.cpp /Fe:build\default_ini.exe /link /INCREMENTAL:NO kernel32.lib || exit /b 1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0package.ps1" || exit /b 1
