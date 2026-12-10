@@ -63,6 +63,7 @@ int main() {
           "built-in colours: blue, red, gold (the game's spark effects, no parameters)");
     Check(text.find("effect_") == std::string::npos && text.find("_color = blue, red or gold") != std::string::npos,
           "the default ini offers blue, red or gold and no effect_ lines");
+    Check(!d.log && text.find("\nlog = 0") != std::string::npos, "no log by default, log = 0 in the ini");
     Check(d.t8vfxKeeps && text.find("t8vfx_keeps_kazuya_devil_jin = 1") != std::string::npos,
           "with T8Mods: Kazuya and Devil Jin left to it by default, key in the ini");
 
@@ -71,7 +72,7 @@ int main() {
         std::ofstream f(path, std::ios::binary | std::ios::app);
         f << "\r\nkazuya_pewgf = 0\r\nreina_pewgk_color = GOLD ; comment\r\njin_pewgf_scale = 9\r\nheihachi_pewgf_every = 1\r\n"
              "reina_pewgf_max = 0\r\nreina_pewgf_until_end = 1\r\nsound = Play_SE_Just\r\nlog_moves = 1\r\n"
-             "t8vfx_keeps_kazuya_devil_jin = 0\r\n"
+             "t8vfx_keeps_kazuya_devil_jin = 0\r\nlog = 1\r\n"
              "devil_jin_pewgf_color = magenta\r\n";
     }
     bool reloaded = settings::ReloadIfChanged(r);
@@ -83,7 +84,7 @@ int main() {
     Check(s.spark[RuleIndex("jin_pewgf")].scale == 3.0f, "scale 9 clamped to 3");
     Check(s.spark[RuleIndex("heihachi_pewgf")].every == 2, "every 1 becomes 2");
     Check(s.spark[RuleIndex("reina_pewgf")].max == 1 && s.spark[RuleIndex("reina_pewgf")].untilEnd, "max 0 clamped to 1, until_end");
-    Check(s.sounds.size() == 1 && s.logMoves, "sound list and log_moves");
+    Check(s.sounds.size() == 1 && s.logMoves && s.log, "sound list, log and log_moves");
     Check(!s.t8vfxKeeps && r.find("with T8Mods: ours on Kazuya and Devil Jin too") != std::string::npos,
           "t8vfx_keeps_kazuya_devil_jin = 0 read and reported");
     Check(s.spark[dj].color == settings::kRed &&

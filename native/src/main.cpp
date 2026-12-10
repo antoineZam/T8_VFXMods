@@ -3,7 +3,7 @@
 // Both fighters are read every frame on the game thread (our function in the fighters' ProcessEvent vtable slot).
 // When a spark's electric starts on a perfect input (or on the CPU / dummy side, which has no input data), the
 // Niagara effect is attached to the fighter's socket and re-spawned on the spark's timing, with its sound.
-// Settings: MishimaSparks.ini (re-read when saved). Log: MishimaSparks.log.
+// Settings: MishimaSparks.ini (re-read when saved). Log: MishimaSparks.log, only with log = 1 in the ini.
 #include <windows.h>
 
 #include <atomic>
@@ -77,6 +77,7 @@ std::atomic<bool> g_t8mods{false};  // T8VFX's T8Mods is loaded too
 // Safe mode: on a TEKKEN build this version was not made on, no effect until the player data looks right.
 std::atomic<bool> g_effectsAllowed{false};
 bool g_knownBuild = false;
+bool g_exeLoaded = false;  // g_exe read (its build can be logged)
 
 // T8VFX installs T8Mods as T8Mods.asi (with an ASI loader) or as dsound.dll next to the game exe, with its
 // T8Mods.rules / T8Mods.ini beside it (the system's dsound.dll lives elsewhere).
@@ -240,7 +241,18 @@ void WatchMatches() {
         JudgePlayerData();
         std::string r;
         if (settings::ReloadIfChanged(r)) {
+            bool logOn = settings::Current().log;
+            if (logOn && LogEnable(true)) {  // switched on while the game runs: the lines before it were not written
+                Log("START %s v%s - %s (log switched on while the game runs)", MS_NAME, MS_VERSION, MS_STAGE);
+                if (g_exeLoaded) LogGameAndLoaders();
+                Log("STATE %s; %s", g_knownBuild ? "known TEKKEN build" : "unknown TEKKEN build",
+                    g_effectsAllowed ? "effects on" : "SAFE MODE (effects held)");
+            }
             Log("SETTINGS %s", r.c_str());
+            if (!logOn && LogIsOn()) {
+                Log("LOG switched off (log = 0 in MishimaSparks.ini)");
+                LogEnable(false);
+            }
             g_tracker.SetLogMoves(settings::Current().logMoves);
             if (!first) effects::ResolveSystems();
         }
@@ -271,20 +283,22 @@ void WatchMatches() {
 }
 
 DWORD WINAPI MainThread(LPVOID) {
-    LogOpen(g_self);
+    LogInit(g_self);
+    std::string r;
+    settings::Load(ModDir() + ModStem() + L".ini", r);  // written with the defaults if missing
+    LogEnable(settings::Current().log);                 // MishimaSparks.log only with log = 1
     Log("START %s v%s - %s", MS_NAME, MS_VERSION, MS_STAGE);
     if (!LoadModule(GetModuleHandleW(nullptr), g_exe)) {
         Log("ERROR cannot read the game exe's headers: stopping");
         return 0;
     }
+    g_exeLoaded = true;
     LogGameAndLoaders();
     g_knownBuild = *game::BuildName(g_exe) != 0;
     g_effectsAllowed = g_knownBuild;
     if (!g_knownBuild)
         Log("SAFE_MODE this TEKKEN 8 build is not one this version was made on: sparks wait until the player data is "
             "checked in the first match (a few seconds of play)");
-    std::string r;
-    settings::Load(ModDir() + ModStem() + L".ini", r);
     Log("SETTINGS %s", r.c_str());
     g_tracker.SetLogMoves(settings::Current().logMoves);
 

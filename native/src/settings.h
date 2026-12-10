@@ -37,6 +37,7 @@ struct Spark {
 
 struct Settings {
     bool enabled = true;
+    bool log = false;                    // MishimaSparks.log written (off by default)
     bool logMoves = false;               // every move change in the log (to compare with probe.py)
     bool t8vfxKeeps = true;              // T8Mods loaded too: Kazuya's and Devil Jin's sparks are left to it
     std::vector<Spark> spark;            // one per rules::All() entry

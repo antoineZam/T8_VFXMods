@@ -103,7 +103,11 @@ std::string DefaultText(const Settings& d) {
          "; If T8VFX (its T8Mods) is in the game too, it shows its own spark on Kazuya's and Devil Jin's EWGF:\n"
          "; 1 = leave those two to it (no double spark) / 0 = show ours as well\n"
          "t8vfx_keeps_kazuya_devil_jin = 1\n\n"
-         "; 1 = every move change in MishimaSparks.log (to compare with mishima-pewgf/probe.py)\n"
+         "; ---------------- LOG ----------------\n"
+         "; 1 = write MishimaSparks.log next to MishimaSparks.asi: what the mod finds in the game and each spark, to\n"
+         "; understand a problem or report it / 0 = no log\n"
+         "log = 0\n"
+         "; with log = 1: every move change too (to compare with mishima-pewgf/probe.py)\n"
          "log_moves = 0\n";
     return o.str();
 }
@@ -165,6 +169,7 @@ Settings Parse(const std::string& text, const Settings& previous, std::string& n
     };
     std::string v;
     if (get("enabled", v)) s.enabled = IntKey("enabled", v, 0, 1, previous.enabled, notes) != 0;
+    if (get("log", v)) s.log = IntKey("log", v, 0, 1, previous.log, notes) != 0;
     if (get("log_moves", v)) s.logMoves = IntKey("log_moves", v, 0, 1, previous.logMoves, notes) != 0;
     if (get("t8vfx_keeps_kazuya_devil_jin", v))
         s.t8vfxKeeps = IntKey("t8vfx_keeps_kazuya_devil_jin", v, 0, 1, previous.t8vfxKeeps, notes) != 0;
