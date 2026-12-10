@@ -56,24 +56,31 @@ std::string Show(uint32_t word) {
     return out;
 }
 
-void Tracker::ResetSide(Side& s, uintptr_t player) {
+void Tracker::ResetSide(Side& s, uintptr_t player, bool stats) {
+    if (stats) {
+        s.frames = s.skips = s.moves = s.rollbacks = s.rounds = s.spanBefore = 0;
+        s.maxGap = s.maxRollback = 0;
+    } else if (s.seen) {  // a new round: what the last one spanned stays in the match's count
+        uint32_t first = s.firstFrame, last = s.lastFrame;
+        if (last >= first && first) s.spanBefore += uint64_t(last) - first + 1;
+        ++s.rounds;
+    }
+    s.firstFrame = s.lastFrame = 0;
     s.player = player;
     s.frame = s.move = 0;
     s.seen = false;
     s.hist.Clear();
-    s.frames = s.skips = s.moves = s.rollbacks = 0;
-    s.firstFrame = s.lastFrame = s.maxGap = s.maxRollback = 0;
     memset(s.frameAt, 0, sizeof s.frameAt);
 }
 
 bool Tracker::Sample(const uintptr_t players[2], const game::Offsets& o) {
     bool any = false;
     if (resetRequested_.exchange(false))
-        for (Side& s : side_) ResetSide(s, 0);
+        for (Side& s : side_) ResetSide(s, 0, true);
     for (int side = 0; side < 2; ++side) {
         Side& s = side_[side];
         uintptr_t p = players[side];
-        if (p != s.player) ResetSide(s, p);
+        if (p != s.player) ResetSide(s, p, false);
         uint32_t frame, move, input;
         if (!Rd(p + o.frame, frame) || !Rd(p + o.move, move) || !Rd(p + o.input, input) || frame == 0) continue;
         if (s.seen && frame == s.frame) continue;
@@ -91,7 +98,7 @@ bool Tracker::Sample(const uintptr_t players[2], const game::Offsets& o) {
                 uint32_t prev = (frame - 1) % 32;
                 if (s.frameAt[prev] == frame - 1) s.move = s.moveAt[prev];  // the move before the frames played again
             } else {
-                ResetSide(s, p);  // far back: a new round or match
+                ResetSide(s, p, false);  // far back: a new round or match
             }
         }
         uint32_t gap = s.seen ? frame - s.frame : 1;
@@ -135,13 +142,14 @@ void Tracker::LogStatsAndReset() {
         uint64_t frames = s.frames;
         if (frames) {
             uint32_t first = s.firstFrame, last = s.lastFrame;
-            uint64_t span = last >= first ? uint64_t(last) - first + 1 : 0;
-            Log("STATS %s P%d frames_seen=%llu of %llu (%.2f%%) frame %u..%u, gaps=%llu max_gap=%u, move_changes=%llu, "
-                "rollbacks=%llu max_rollback=%u",
+            uint64_t span = s.spanBefore + (last >= first && first ? uint64_t(last) - first + 1 : 0);
+            Log("STATS %s P%d frames_seen=%llu of %llu (%.2f%%) in %llu round(s), gaps=%llu max_gap=%u, "
+                "move_changes=%llu, rollbacks=%llu max_rollback=%u",
                 tag_, side + 1, static_cast<unsigned long long>(frames), static_cast<unsigned long long>(span),
-                span ? 100.0 * frames / span : 0.0, first, last, static_cast<unsigned long long>(s.skips.load()),
-                s.maxGap.load(), static_cast<unsigned long long>(s.moves.load()),
-                static_cast<unsigned long long>(s.rollbacks.load()), s.maxRollback.load());
+                span ? 100.0 * frames / span : 0.0, static_cast<unsigned long long>(s.rounds.load() + 1),
+                static_cast<unsigned long long>(s.skips.load()), s.maxGap.load(),
+                static_cast<unsigned long long>(s.moves.load()), static_cast<unsigned long long>(s.rollbacks.load()),
+                s.maxRollback.load());
         } else {
             Log("STATS %s P%d no frame seen", tag_, side + 1);
         }

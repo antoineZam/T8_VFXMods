@@ -58,10 +58,12 @@ class Tracker {
         bool seen = false;
         History hist;
         uint32_t moveAt[32] = {}, frameAt[32] = {};  // the move of each recent frame (index frame % 32)
-        std::atomic<uint64_t> frames{0}, skips{0}, moves{0}, rollbacks{0};
+        // The match so far (several rounds): counters, and the frames spanned by the rounds before this one.
+        std::atomic<uint64_t> frames{0}, skips{0}, moves{0}, rollbacks{0}, rounds{0}, spanBefore{0};
         std::atomic<uint32_t> firstFrame{0}, lastFrame{0}, maxGap{0}, maxRollback{0};
     };
-    void ResetSide(Side& s, uintptr_t player);
+    // A new round (or player): the frame counter, move and history start again; `stats` also clears the counters.
+    void ResetSide(Side& s, uintptr_t player, bool stats);
     const char* tag_;
     MoveFn onMove_;
     FrameFn onFrame_;
