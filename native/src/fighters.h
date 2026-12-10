@@ -31,5 +31,7 @@ struct Components {
     uintptr_t ak = 0;               // AkComponent, 0 if none
 };
 bool SideComponents(int side, Components& out);  // false until scanned for the side's current actor
+// Asks the watch thread to list a side's components again (one of them is gone). Any thread.
+void RescanComponents(int side);
 
 }  // namespace ms::fighters

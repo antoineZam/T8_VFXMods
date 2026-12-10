@@ -115,7 +115,18 @@ uintptr_t SocketComponent(int side, int rule) {
     }
     SocketCache& cache = g_cache[side];
     if (cache.actor != c.actor) cache = SocketCache{c.actor};
-    if (cache.tried[rule]) return cache.comp[rule];
+    // Never call the game on an object that is gone (end of round, character change): the list is made again.
+    if (!ue::IsLiveObject(c.actor)) {
+        WarnOnce(3, "SPARK_SOCKET %s: the fighter's actor is gone (no effect this time)", "");
+        return 0;
+    }
+    if (cache.tried[rule]) {
+        if (!cache.comp[rule] || ue::IsLiveObject(cache.comp[rule])) return cache.comp[rule];
+        Log("SPARK_SOCKET P%d: the mesh found earlier is gone, the fighter's components are listed again", side + 1);
+        cache = SocketCache{c.actor};
+        fighters::RescanComponents(side);
+        return 0;
+    }
     cache.tried[rule] = true;
     const rules::Rule& r = rules::All()[rule];
     if (!g_socketKnown[rule]) {
@@ -123,6 +134,7 @@ uintptr_t SocketComponent(int side, int rule) {
         return 0;
     }
     for (uintptr_t mesh : c.meshes) {
+        if (!ue::IsLiveObject(mesh)) continue;
         alignas(16) uint8_t p[kParms] = {};
         memcpy(p + o_sockName, &g_socket[rule], sizeof(ue::FName));
         if (!CallGame(mesh, g_socketExists, p, "DoesSocketExist")) return 0;
@@ -149,6 +161,11 @@ uintptr_t Spawn(int side, int rule, const settings::Settings& s, const settings:
     }
     uintptr_t mesh = SocketComponent(side, rule);
     if (!mesh) return 0;
+    if (!ue::IsLiveObject(system)) {
+        Log("SPARK_EFFECT %s P%d: the %s effect is no longer in memory (no spark this time)", r.key, side + 1,
+            color.name.c_str());
+        return 0;
+    }
     alignas(16) uint8_t p[kParms] = {};
     memcpy(p + o_spawn.system, &system, 8);
     memcpy(p + o_spawn.attach, &mesh, 8);
@@ -233,6 +250,8 @@ void PlaySounds(int side, int rule, const settings::Settings& s) {
     fighters::SideComponents(side, c);
     fighters::Actor actor;
     fighters::SideActor(side, actor);
+    if (c.ak && !ue::IsLiveObject(c.ak)) c.ak = 0;
+    if (actor.obj && !ue::IsLiveObject(actor.obj)) actor.obj = 0;
     for (const std::string& ev : s.sounds) {
         uint32_t id = g_postEvent && c.ak ? PostEventSafe(ev.c_str(), static_cast<uint64_t>(c.ak)) : 0;
         if (id) {

@@ -125,6 +125,8 @@ void ScanComponents() {
     }
 }
 
+void RescanComponents(int side) { g_scanWanted[side] = true; }
+
 bool SideComponents(int side, Components& out) {
     std::lock_guard<std::mutex> lock(g_mu);
     out = g_comps[side];
