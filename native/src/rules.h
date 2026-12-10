@@ -15,6 +15,7 @@ struct Rule {
     uint32_t move;        // the electric: the move the game lands on after a 1-frame move
     uint32_t button;      // input-word bit of the button: 2 = 0x8000, 3 = 0x1000
     const char* socket;   // R_Hand, L_Foot
+    bool t8vfxHasIt;      // T8VFX's T8Mods shows its own spark there (Kazuya, Devil Jin)
 };
 
 const std::vector<Rule>& All();

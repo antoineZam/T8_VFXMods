@@ -27,9 +27,11 @@ bool SideActor(int side, Actor& out);  // any thread
 void ScanComponents();
 struct Components {
     uintptr_t actor = 0;
-    std::vector<uintptr_t> meshes;  // SkeletalMeshComponent or subclass, outer chain up to the actor
+    std::vector<uintptr_t> meshes;  // SkeletalMeshComponent or subclass, outer chain up to the actor; MasterMesh first
     uintptr_t ak = 0;               // AkComponent, 0 if none
 };
 bool SideComponents(int side, Components& out);  // false until scanned for the side's current actor
+// Asks the watch thread to list a side's components again (one of them is gone). Any thread.
+void RescanComponents(int side);
 
 }  // namespace ms::fighters

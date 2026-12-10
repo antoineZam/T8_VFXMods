@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <mutex>
@@ -111,6 +112,10 @@ void ScanComponents() {
             if (g_meshClass && ue::IsA(o, g_meshClass)) c.meshes.push_back(o);
             else if (g_akClass && !c.ak && ue::IsA(o, g_akClass)) c.ak = o;
         }
+        // The body's mesh first: the parts (shoes, face, hair...) share its skeleton, so they answer for its sockets
+        // too, but a costume can hide or swap them.
+        std::stable_partition(c.meshes.begin(), c.meshes.end(),
+                              [](uintptr_t m) { return ue::ObjName(m) == "MasterMesh"; });
         std::string names;
         for (uintptr_t m : c.meshes) names += " " + ue::ObjName(m);
         Log("COMPONENTS P%d (%s): %zu skeletal meshes:%s; AkComponent %s", s + 1, a.name.c_str(), c.meshes.size(),
@@ -119,6 +124,8 @@ void ScanComponents() {
         if (g_side[s].obj == a.obj) g_comps[s] = c;  // still the same actor
     }
 }
+
+void RescanComponents(int side) { g_scanWanted[side] = true; }
 
 bool SideComponents(int side, Components& out) {
     std::lock_guard<std::mutex> lock(g_mu);

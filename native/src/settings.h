@@ -7,8 +7,9 @@
 // missing; re-read when saved.
 namespace ms::settings {
 
-// The colours every install has (more come from effect_<name> keys). Index = position in Settings::colors.
-enum BuiltInColor { kBlue, kRed, kGold, kPurple, kPink, kGreen, kCyan, kOrange, kWhite, kBuiltInColors };
+// The colours every install has: the game's three spark effects (more can come from effect_<name> keys, not in the
+// default ini). Index = position in Settings::colors.
+enum BuiltInColor { kBlue, kRed, kGold, kBuiltInColors };
 
 // A user parameter of the effect set on each spawned component: 1 value = a float, 3 or 4 = a colour (RGBA).
 struct ColorParam {
@@ -36,7 +37,9 @@ struct Spark {
 
 struct Settings {
     bool enabled = true;
+    bool log = false;                    // MishimaSparks.log written (off by default)
     bool logMoves = false;               // every move change in the log (to compare with probe.py)
+    bool t8vfxKeeps = true;              // T8Mods loaded too: Kazuya's and Devil Jin's sparks are left to it
     std::vector<Spark> spark;            // one per rules::All() entry
     std::vector<Color> colors;           // the built-in ones first, then the ini's own effect_<name>
     std::vector<std::string> sounds;     // Wwise events played when a spark's first effect appears

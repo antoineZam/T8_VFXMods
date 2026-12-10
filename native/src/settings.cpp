@@ -24,30 +24,14 @@ int Settings::ColorIndex(const std::string& name) const {
 
 namespace {
 
-ColorParam Rgb(const char* name, float r, float g, float b) {
-    ColorParam p;
-    p.name = name;
-    p.count = 4;
-    p.value[0] = r, p.value[1] = g, p.value[2] = b, p.value[3] = 1;
-    return p;
-}
-
-const char* const kHitSpark = "/Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnhit00.ns_ef_cmnhit00";
-
-// blue / red / gold: the sparks of mishima-pewgf (they cannot be recoloured: see the Obsidian note on spark colours).
-// The others: the game's own hit spark, whose colour parameter User.PolarisColor (the way the game colours its hits)
-// takes any colour (effect_<name>.polariscolor = r, g, b). Tested in game: purple shows (2026-12-09).
+// The sparks of mishima-pewgf: three effects of the game (they cannot be recoloured: see the Obsidian note on spark
+// colours). Other effects can be named with effect_<name> = <path> (and effect_<name>.<parameter> = r, g, b), an
+// advanced setting left out of the default ini: the game's tinted hit spark is not a spark (branch experiment/colours).
 const std::vector<Color>& BuiltIn() {
     static const std::vector<Color> kColors = {
         {"blue", "/Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22.ns_ef_cmnSpecialShot22", {}},
         {"red", "/Game/Effect/PolarisKGRwork/Common/NiagaraSystem/ns_ef_cmnSpecialShot22_Red.ns_ef_cmnSpecialShot22_Red", {}},
         {"gold", "/Game/Effect/PolarisV108Work/Common/NiagaraSystem/NS_EF_SpecialParticle03.NS_EF_SpecialParticle03", {}},
-        {"purple", kHitSpark, {Rgb("User.PolarisColor", 0.45f, 0.05f, 0.9f)}},
-        {"pink", kHitSpark, {Rgb("User.PolarisColor", 1.0f, 0.2f, 0.6f)}},
-        {"green", kHitSpark, {Rgb("User.PolarisColor", 0.1f, 0.9f, 0.2f)}},
-        {"cyan", kHitSpark, {Rgb("User.PolarisColor", 0.1f, 0.8f, 1.0f)}},
-        {"orange", kHitSpark, {Rgb("User.PolarisColor", 1.0f, 0.4f, 0.05f)}},
-        {"white", kHitSpark, {Rgb("User.PolarisColor", 1.0f, 1.0f, 1.0f)}},
     };
     return kColors;
 }
@@ -90,8 +74,7 @@ std::string DefaultText(const Settings& d) {
          "; 1 = on / 0 = every spark off\n"
          "enabled = 1\n\n"
          "; ---------------- SPARKS ----------------\n"
-         "; <spark> = 1 on / 0 off ; _color = a colour below (blue, red, gold, purple, pink, green, cyan, orange, white,\n"
-         "; or your own) ;\n"
+         "; <spark> = 1 on / 0 off ; _color = blue, red or gold ;\n"
          "; _delay = frames after the electric starts ;\n"
          "; _until_end 1 = until the move ends / 0 = _duration game frames (1-120) ; _scale 0.5-3 ;\n"
          "; _every = frames between two sparks (0 once, 2-10) ; _max = sparks per move (1-50)\n";
@@ -116,27 +99,15 @@ std::string DefaultText(const Settings& d) {
          "sound = "
       << kDefaultSound
       << "\n\n"
-         "; ---------------- COLOURS ----------------\n"
-         "; Each colour is a Niagara effect of the game. blue / red / gold = the sparks of mishima-pewgf (they cannot be\n"
-         "; recoloured). purple / pink / green / cyan / orange / white = the game's own hit spark, whose colour parameter\n"
-         "; polariscolor takes any colour: red, green, blue, from 0 (above 1 glows more; black cannot show on a glowing\n"
-         "; effect). Make your own the same way, e.g.:\n"
-         ";   effect_violet = /Game/Effect/Polariswork/Common/NiagaraSystem/ns_ef_cmnhit00.ns_ef_cmnhit00\n"
-         ";   effect_violet.polariscolor = 0.6, 0, 1\n"
-         "; then <spark>_color = violet. effect_<name> = <effect path> can name any other effect of the game, and\n"
-         "; effect_<name>.<parameter> = r, g, b (or one number) sets a parameter that effect exposes. An effect that is not in\n"
-         "; memory is loaded by the game at the start of the next match (or when this file is saved), then kept loaded.\n";
-    for (const Color& c : d.colors) {
-        o << "effect_" << c.name << " = " << c.path << "\n";
-        for (const ColorParam& p : c.params) {
-            std::string pn = p.name.rfind("User.", 0) == 0 ? p.name.substr(5) : p.name;
-            for (char& ch : pn) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
-            o << "effect_" << c.name << "." << pn << " =";
-            for (int i = 0; i < p.count; ++i) o << (i ? ", " : " ") << Num(p.value[i]);
-            o << "\n";
-        }
-    }
-    o << "\n; 1 = every move change in MishimaSparks.log (to compare with mishima-pewgf/probe.py)\n"
+         "; ---------------- WITH T8VFX ----------------\n"
+         "; If T8VFX (its T8Mods) is in the game too, it shows its own spark on Kazuya's and Devil Jin's EWGF:\n"
+         "; 1 = leave those two to it (no double spark) / 0 = show ours as well\n"
+         "t8vfx_keeps_kazuya_devil_jin = 1\n\n"
+         "; ---------------- LOG ----------------\n"
+         "; 1 = write MishimaSparks.log next to MishimaSparks.asi: what the mod finds in the game and each spark, to\n"
+         "; understand a problem or report it / 0 = no log\n"
+         "log = 0\n"
+         "; with log = 1: every move change too (to compare with mishima-pewgf/probe.py)\n"
          "log_moves = 0\n";
     return o.str();
 }
@@ -198,7 +169,10 @@ Settings Parse(const std::string& text, const Settings& previous, std::string& n
     };
     std::string v;
     if (get("enabled", v)) s.enabled = IntKey("enabled", v, 0, 1, previous.enabled, notes) != 0;
+    if (get("log", v)) s.log = IntKey("log", v, 0, 1, previous.log, notes) != 0;
     if (get("log_moves", v)) s.logMoves = IntKey("log_moves", v, 0, 1, previous.logMoves, notes) != 0;
+    if (get("t8vfx_keeps_kazuya_devil_jin", v))
+        s.t8vfxKeeps = IntKey("t8vfx_keeps_kazuya_devil_jin", v, 0, 1, previous.t8vfxKeeps, notes) != 0;
     if (get("sound", v)) {
         s.sounds.clear();
         std::istringstream list(v);
@@ -317,6 +291,7 @@ std::string Summary(const Settings& s) {
     out += "; sound";
     for (const std::string& e : s.sounds) out += " " + e;
     if (s.sounds.empty()) out += " none";
+    out += s.t8vfxKeeps ? "; with T8Mods: Kazuya and Devil Jin left to it" : "; with T8Mods: ours on Kazuya and Devil Jin too";
     return out;
 }
 

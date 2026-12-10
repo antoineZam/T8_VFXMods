@@ -1,0 +1,16 @@
+MishimaSparks - changes
+=======================
+
+0.5.0 (2026-12-10) - first public beta
+- The electric spark (Niagara effect of the game, on the fist's or foot's socket) and its sound on a perfect EWGF:
+  Kazuya, Devil Jin, Reina, Heihachi, Jin; Reina's perfect EWGK on her foot. Same timing as T8VFX's spark
+  (an effect at +1, +4, +7, +10, +13 frames). CPU / dummy: on every electric.
+- Works without T8VFX. With T8VFX's T8Mods in the game, Kazuya and Devil Jin are left to it
+  (t8vfx_keeps_kazuya_devil_jin).
+- Online matches: rollbacks handled (a perfect input is still seen when the game plays frames again; the spark is
+  decided once and not shown twice).
+- MishimaSparks.ini: on / off, colour (blue, red, gold), size and timing per spark, sound; applied when saved.
+- No log file by default; log = 1 writes MishimaSparks.log.
+- Safe mode on a TEKKEN build it was not made on: no spark until the game's data checks out.
+- Checks that the fighter and its mesh still exist before each call to the game.
+- Made on TEKKEN 8 v3.03.02 (build 26651490), with the Ultimate ASI Loader 9.7.0.

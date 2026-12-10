@@ -22,6 +22,8 @@ bool TakeResolveRequest();
 void OnSpark(int side, int rule, uint32_t frame, uint32_t move);
 // Game thread: `side` reached a new frame (after OnSpark on the frame the electric starts).
 void OnFrame(int side, uint32_t frame, uint32_t move);
+// Game thread: no more effects for `side`'s spark (a rollback turned it into no spark).
+void Cancel(int side);
 // Watch thread, at the end of a match.
 void LogStats();
 

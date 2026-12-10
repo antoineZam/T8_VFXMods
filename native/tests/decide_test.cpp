@@ -1,5 +1,6 @@
 // The spark decision on hand-written histories: EWGF / EWGK, perfect or not, CPU / dummy side (no input data).
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include "../src/rules.h"
@@ -47,6 +48,13 @@ int main() {
                d.noInputData ? " (no input data)" : "");
         fails += !ok;
     }
+    // T8VFX's T8Mods has its own spark for Kazuya and Devil Jin only: those two are left to it when it is loaded.
+    std::string withT8vfx;
+    for (const rules::Rule& r : rules::All())
+        if (r.t8vfxHasIt) withT8vfx += std::string(withT8vfx.empty() ? "" : " ") + r.key;
+    bool t8ok = withT8vfx == "kazuya_pewgf devil_jin_pewgf";
+    printf("%s sparks T8VFX already has: %s\n", t8ok ? "ok  " : "FAIL", withT8vfx.c_str());
+    fails += !t8ok;
     printf("%s\n", fails ? "FAILED" : "all ok");
     return fails ? 1 : 0;
 }

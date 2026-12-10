@@ -16,6 +16,7 @@
 #include "mem.h"
 #include "rules.h"
 #include "settings.h"
+#include "track.h"
 #include "ue.h"
 
 namespace ms::effects {
@@ -66,6 +67,7 @@ struct Active {
     uint32_t start = 0, move = 0;
     int spawned = 0;
     bool sounded = false;
+    int lastD = -1;  // the furthest frame after the start already handled (a rollback plays some again)
 };
 Active g_active[2];
 struct SocketCache {
@@ -113,7 +115,18 @@ uintptr_t SocketComponent(int side, int rule) {
     }
     SocketCache& cache = g_cache[side];
     if (cache.actor != c.actor) cache = SocketCache{c.actor};
-    if (cache.tried[rule]) return cache.comp[rule];
+    // Never call the game on an object that is gone (end of round, character change): the list is made again.
+    if (!ue::IsLiveObject(c.actor)) {
+        WarnOnce(3, "SPARK_SOCKET %s: the fighter's actor is gone (no effect this time)", "");
+        return 0;
+    }
+    if (cache.tried[rule]) {
+        if (!cache.comp[rule] || ue::IsLiveObject(cache.comp[rule])) return cache.comp[rule];
+        Log("SPARK_SOCKET P%d: the mesh found earlier is gone, the fighter's components are listed again", side + 1);
+        cache = SocketCache{c.actor};
+        fighters::RescanComponents(side);
+        return 0;
+    }
     cache.tried[rule] = true;
     const rules::Rule& r = rules::All()[rule];
     if (!g_socketKnown[rule]) {
@@ -121,6 +134,7 @@ uintptr_t SocketComponent(int side, int rule) {
         return 0;
     }
     for (uintptr_t mesh : c.meshes) {
+        if (!ue::IsLiveObject(mesh)) continue;
         alignas(16) uint8_t p[kParms] = {};
         memcpy(p + o_sockName, &g_socket[rule], sizeof(ue::FName));
         if (!CallGame(mesh, g_socketExists, p, "DoesSocketExist")) return 0;
@@ -147,6 +161,11 @@ uintptr_t Spawn(int side, int rule, const settings::Settings& s, const settings:
     }
     uintptr_t mesh = SocketComponent(side, rule);
     if (!mesh) return 0;
+    if (!ue::IsLiveObject(system)) {
+        Log("SPARK_EFFECT %s P%d: the %s effect is no longer in memory (no spark this time)", r.key, side + 1,
+            color.name.c_str());
+        return 0;
+    }
     alignas(16) uint8_t p[kParms] = {};
     memcpy(p + o_spawn.system, &system, 8);
     memcpy(p + o_spawn.attach, &mesh, 8);
@@ -231,6 +250,8 @@ void PlaySounds(int side, int rule, const settings::Settings& s) {
     fighters::SideComponents(side, c);
     fighters::Actor actor;
     fighters::SideActor(side, actor);
+    if (c.ak && !ue::IsLiveObject(c.ak)) c.ak = 0;
+    if (actor.obj && !ue::IsLiveObject(actor.obj)) actor.obj = 0;
     for (const std::string& ev : s.sounds) {
         uint32_t id = g_postEvent && c.ak ? PostEventSafe(ev.c_str(), static_cast<uint64_t>(c.ak)) : 0;
         if (id) {
@@ -451,19 +472,25 @@ void OnSpark(int side, int rule, uint32_t frame, uint32_t move) {
         WarnOnce(2, "SPARK %s: effects are not available (see EFFECTS_INIT / EFFECTS_DISABLED)", r.key);
         return;
     }
-    g_active[side] = Active{rule, frame, move, 0, false};
+    g_active[side] = Active{rule, frame, move, 0, false, -1};
 }
 
 void OnFrame(int side, uint32_t frame, uint32_t move) {
     Active& a = g_active[side];
     if (a.rule < 0) return;
-    if (move != a.move || frame < a.start) {  // the move ended (or a new round)
+    if (frame < a.start) {  // a rollback to before the electric: the game plays it again (decided once)
+        if (a.start - frame > track::kMaxRollback || frame <= 1) a.rule = -1;  // far back or frame 1: a new round
+        return;
+    }
+    if (move != a.move) {  // the move ended
         a.rule = -1;
         return;
     }
     const settings::Settings& s = settings::Current();
     const settings::Spark& sp = s.spark[a.rule];
     uint32_t d = frame - a.start;
+    if (static_cast<int>(d) <= a.lastD) return;  // played again after a rollback: its effect is already there
+    a.lastD = static_cast<int>(d);
     Step step = Schedule(sp, d, a.spawned);
     if (step == Step::Wait) return;
     if (step == Step::Stop || !s.enabled || !sp.on || g_disabled) {
@@ -491,6 +518,8 @@ Step Schedule(const settings::Spark& sp, uint32_t d, int spawned) {
 }
 
 bool TakeResolveRequest() { return g_resolveWanted.exchange(false); }
+
+void Cancel(int side) { g_active[side].rule = -1; }
 
 void LogStats() {
     Log("EFFECTS this match: %d effects, %d sounds, %d failed spawns%s", g_effects.exchange(0), g_sounds.exchange(0),
