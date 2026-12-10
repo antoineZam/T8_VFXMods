@@ -7,8 +7,9 @@
 // missing; re-read when saved.
 namespace ms::settings {
 
-// The colours every install has (more come from effect_<name> keys). Index = position in Settings::colors.
-enum BuiltInColor { kBlue, kRed, kGold, kPurple, kPink, kGreen, kCyan, kOrange, kWhite, kBuiltInColors };
+// The colours every install has: the game's three spark effects (more can come from effect_<name> keys, not in the
+// default ini). Index = position in Settings::colors.
+enum BuiltInColor { kBlue, kRed, kGold, kBuiltInColors };
 
 // A user parameter of the effect set on each spawned component: 1 value = a float, 3 or 4 = a colour (RGBA).
 struct ColorParam {
