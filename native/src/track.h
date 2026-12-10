@@ -49,8 +49,8 @@ using FrameFn = void (*)(int side, uint32_t frame, uint32_t move);
 
 // Reads both players once per game frame. Used by one thread only (the game thread); stats are atomic.
 // A frame counter that goes back by up to kMaxRollback frames is a rollback (the game plays those frames again, as
-// in matches with rounds): only the inputs of the frames played again are forgotten. Further back: a new round or
-// match, the history starts again.
+// in matches with rounds): only the inputs of the frames played again are forgotten. Further back, or back to frame
+// 1 (the counter starting again, also seen in Practice): a new round or match, the history starts again.
 constexpr uint32_t kMaxRollback = 30;
 class Tracker {
    public:

@@ -112,7 +112,7 @@ bool Tracker::Sample(const uintptr_t players[2], const game::Offsets& o) {
         if (s.seen && frame == s.frame) continue;
         if (s.seen && frame < s.frame) {
             uint32_t back = s.frame - frame;
-            if (back <= kMaxRollback) {
+            if (back <= kMaxRollback && frame > 1) {  // back to frame 1: the counter starts again (new round)
                 // Rollback: the game plays frames `frame`.. again. Forget only those inputs, keep the older ones.
                 s.hist.DropNewest(static_cast<int>(back) + 1);
                 ++s.rollbacks;

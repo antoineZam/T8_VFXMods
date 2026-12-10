@@ -88,6 +88,15 @@ int main() {
     Check(g_seen.size() == 2 && g_seen[1].n == 4 && g_seen[1].perfect == 0,
           "new round (frame 114 -> 5): history starts again (f, n, df+2 then needs 3 frames: n missing -> not perfect)");
 
+    // The counter starting again at 1 a few frames later (seen in Practice): a new round, not a rollback.
+    for (uint32_t f = 9; f <= 20; ++f) step(f, 32769, f < 18 ? F : N);
+    g_seen.clear();
+    step(1, 32769, N);
+    step(2, 1834, DF | B2);
+    step(3, 1845, DF | B2);
+    Check(g_seen.size() == 2 && g_seen[1].n == 3 && g_seen[1].perfect == 0,
+          "frame 20 -> 1: a new round (history 1..3), not a 20-frame rollback");
+
     track::History h;
     for (uint32_t w = 1; w <= 10; ++w) h.Push(w);  // newest first: 10 9 8 ... 1
     h.DropNewest(3);

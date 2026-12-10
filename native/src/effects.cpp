@@ -479,7 +479,7 @@ void OnFrame(int side, uint32_t frame, uint32_t move) {
     Active& a = g_active[side];
     if (a.rule < 0) return;
     if (frame < a.start) {  // a rollback to before the electric: the game plays it again (decided once)
-        if (a.start - frame > track::kMaxRollback) a.rule = -1;  // far back: a new round
+        if (a.start - frame > track::kMaxRollback || frame <= 1) a.rule = -1;  // far back or frame 1: a new round
         return;
     }
     if (move != a.move) {  // the move ended
